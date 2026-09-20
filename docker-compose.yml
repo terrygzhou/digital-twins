@@ -24,6 +24,8 @@ services:
 
   llm:
     image: lmsys/sglang:v0.4.2
+    ports:
+      - "8000:8000"  # host-side access for digital-twins CLI (0.10.0 fix)
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/v1/models"]
       interval: 15s
@@ -43,6 +45,8 @@ services:
     # swap for a real inference image in production. No model to cache, so
     # the former TRANSFORMERS_CACHE env and embedding-data volume are gone.
     image: python:3.11-slim
+    ports:
+      - "8080:8080"  # host-side access for digital-twins CLI (0.10.0 fix)
     command:
       - sh
       - -c
@@ -120,7 +124,7 @@ services:
 
   digital-twins:
     build: .
-    image: digital-twins:0.9.0
+    image: digital-twins:0.10.0
     environment:
       KB_QDRANT__URL: "http://${QDRANT_HOST:-qdrant}:6333"
       KB_NEO4J__URL: "bolt://${NEO4J_HOST:-neo4j}:7687"
