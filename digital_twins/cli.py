@@ -2318,37 +2318,19 @@ def service_token() -> None:
 def create_token(slug: str) -> None:
     """Issue a per-tenant service token.  The plaintext is shown
     exactly once; only the pbkdf2 hash is stored at rest.
-    A suspended tenant cannot get a new token (fail-closed)."""
-    import hashlib
-    import os as _os
-    import secrets
-
+    A suspended tenant cannot get a new token (fail-closed); a
+    deleted tenant cannot get one either (401-class denial)."""
     from digital_twins.tenant_service import (
-        SuspendedTenant, TenantError)
+        issue_service_token, TenantError)
 
     db, _, _ = _tenant_auth_gate()
     tenant = _get_tenant_by_slug(db, slug)
-    if tenant["status"] == "suspended":
-        click.echo(
-            f"tenant `{slug}` is suspended — no new tokens "
-            "(resume the tenant first)",
-            err=True)
+    try:
+        plaintext = issue_service_token(db, tenant["id"])
+    except TenantError as exc:
+        click.echo(str(exc), err=True)
         db.close()
         raise SystemExit(2)
-
-    # C-1 pattern: 32-byte plaintext, pbkdf2 hash at rest.
-    plaintext = secrets.token_hex(32)
-    salt_hex = _os.urandom(16).hex()
-    dk = hashlib.pbkdf2_hmac(
-        "sha256", plaintext.encode(), bytes.fromhex(salt_hex), 100_000)
-    token_hash = f"pbkdf2${salt_hex}${dk.hex()}"
-
-    db.execute(
-        "INSERT INTO tenant_service_tokens "
-        "(tenant_id, token_hash, created_at, revoked) "
-        "VALUES (?, ?, datetime('now'), 0)",
-        (tenant["id"], token_hash))
-    db.commit()
     db.close()
     click.echo(f"service token for tenant `{slug}` (shown once):")
     click.echo(plaintext)
