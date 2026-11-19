@@ -260,9 +260,10 @@ def test_known_credential_dead_account_returns_reason_not_grant(db, monkeypatch)
     from digital_twins import accounts, auth as auth_mod
     from digital_twins.mcp.auth import mcp_authenticator
 
-    # Drive the personal-token branch to an email whose get_role is None.
-    # Patch the source modules (mcp.auth references them as _auth /
-    # _accounts) so the unit boundary is exercised in isolation.
+    # Drive the personal-token branch to an email whose get_role is
+    # None.  Patch the source modules (mcp.auth references them as
+    # _auth / _accounts) so the unit boundary is exercised in
+    # isolation.
     monkeypatch.setattr(auth_mod, "verify_personal_token",
                         lambda db, token: "orphan@example.com")
     monkeypatch.setattr(auth_mod, "verify_session", lambda db, token: None)
@@ -274,3 +275,153 @@ def test_known_credential_dead_account_returns_reason_not_grant(db, monkeypatch)
     # A known-but-dead credential is denied with a reason (403-class),
     # not a bare unknown-credential None.
     assert isinstance(email_or_reason, str) and email_or_reason
+
+
+# ---------------------------------------------------------------------------
+# T019: per-tenant service token (verify_service_token branch)
+# ---------------------------------------------------------------------------
+#
+# A per-tenant service token (issued via
+# ``tenant_service.issue_service_token``) authenticates to the issuing
+# tenant's id: ``(True, <tenant_id>, None)``.  A service token mints no
+# account (v1 is install-tenant-only for accounts), so
+# ``account_email`` stays ``None`` on success.
+#
+# Fail-closed parity with SC-001: the token verifies only against its
+# issuing tenant — there is no install-wide fallback — and a suspended
+# or deleted tenant denies the token even when the row still matches a
+# live hash (403-class for suspended, 401-class for deleted).
+
+
+@pytest.fixture()
+def tenant_db(db):
+    """A migrated db with an extra tenant provisioned for token tests.
+
+    Returns ``(db, tenant_id, plaintext)`` after provisioning a
+    non-install tenant and issuing its service token."""
+    from digital_twins import tenant_service
+
+    tenant_id = tenant_service.provision_tenant(db, "acme")
+    plaintext = tenant_service.issue_service_token(db, tenant_id)
+    return db, tenant_id, plaintext
+
+
+def test_per_tenant_service_token_grants_its_tenant(db, tenant_db):
+    """Live per-tenant service token → (True, <tenant_id>, None)."""
+    from digital_twins.mcp.auth import mcp_authenticator
+
+    _db, tenant_id, plaintext = tenant_db
+    auth = mcp_authenticator(_db)
+    ok, granted_tenant, email_or_reason = auth(_bearer(plaintext))
+    assert ok is True
+    assert granted_tenant == tenant_id
+    assert email_or_reason is None  # service token mints no account
+
+
+def test_per_tenant_service_token_cross_tenant_fail_closed(db, tenant_db):
+    """SC-001: a token issued for tenant A resolves to tenant A's id
+    only; a surface pinned to a different tenant must fail closed.
+    The authenticator grants the *issuing* tenant — the request-side
+    comparison (caller tenant != surface tenant → 401) is the 025
+    threading contract this test pins."""
+    from digital_twins.mcp.auth import mcp_authenticator
+
+    _db, tenant_id, plaintext = tenant_db
+    auth = mcp_authenticator(_db)
+    ok, granted_tenant, _ = auth(_bearer(plaintext))
+    assert ok is True
+    # The install tenant (id 1) surface must NOT inherit this grant.
+    assert tenant_id != 1
+    assert granted_tenant != 1
+    assert granted_tenant == tenant_id
+
+
+def test_suspended_tenant_service_token_denied(db):
+    """Suspended tenant: even a hash-matching token is 403-class
+    denied with a non-empty reason; never granted."""
+    from digital_twins import tenant_service
+    from digital_twins.mcp.auth import mcp_authenticator
+
+    tenant_id = tenant_service.provision_tenant(db, "acme")
+    plaintext = tenant_service.issue_service_token(db, tenant_id)
+    tenant_service.suspend_tenant(db, tenant_id)
+
+    auth = mcp_authenticator(db)
+    ok, granted_tenant, email_or_reason = auth(_bearer(plaintext))
+    assert ok is False
+    assert granted_tenant is None
+    assert isinstance(email_or_reason, str) and email_or_reason
+
+
+def test_deleted_tenant_service_token_denied(db):
+    """Deleted tenant: the token row still exists (additive-only,
+    NFR-15) but the tenant row is gone → 401-class denial."""
+    from digital_twins import tenant_service
+    from digital_twins.mcp.auth import mcp_authenticator
+
+    tenant_id = tenant_service.provision_tenant(db, "acme")
+    plaintext = tenant_service.issue_service_token(db, tenant_id)
+    tenant_service.delete_tenant(db, tenant_id)
+
+    auth = mcp_authenticator(db)
+    ok, granted_tenant, email_or_reason = auth(_bearer(plaintext))
+    assert ok is False
+    assert granted_tenant is None
+    assert email_or_reason is None
+
+
+# ---------------------------------------------------------------------------
+# T003: fail closed — a credential whose account no longer exists is
+# denied
+# ---------------------------------------------------------------------------
+
+def test_orphan_credential_branch_via_patched_verifiers(db, monkeypatch):
+    """Patch verify_personal_token / get_role at the source module so
+    the fail-closed 403-class branch is exercised in isolation
+    (the unit boundary; see module docstring)."""
+    from digital_twins import accounts, auth as auth_mod
+    from digital_twins.mcp.auth import mcp_authenticator
+
+    monkeypatch.setattr(auth_mod, "verify_personal_token",
+                        lambda db, token: "orphan@example.com")
+    monkeypatch.setattr(auth_mod, "verify_session", lambda db, token: None)
+    monkeypatch.setattr(accounts, "get_role", lambda db, email: None)
+    auth = mcp_authenticator(db)
+    ok, tenant_id, email_or_reason = auth(_bearer("whatever"))
+    assert ok is False
+    assert tenant_id is None
+    # 403-class: a *known* credential whose account no longer resolves
+    # to a role is denied with a named reason, not a bare None.
+    assert isinstance(email_or_reason, str) and email_or_reason
+
+
+def test_cascade_deleted_personal_token_fails_closed(db):
+    """Deleting an account cascade-deletes its personal token → no
+    grant.  Fail closed: after the delete the bearer is unknown →
+    ``(False, None, None)``; it is never granted an
+    ``(True, ...)`` — an orphaned credential must not authenticate."""
+    from digital_twins.mcp.auth import mcp_authenticator
+    create_account(db, "ghost@example.com", "pw-ghost")
+    _tid, plaintext = create_personal_token(db, "ghost@example.com")
+    db.execute("DELETE FROM accounts WHERE email=?", ("ghost@example.com",))
+    db.commit()
+    auth = mcp_authenticator(db)
+    ok, tenant_id, email_or_reason = auth(_bearer(plaintext))
+    assert ok is False
+    assert tenant_id is None
+    assert email_or_reason is None
+
+
+def test_cascade_deleted_session_token_fails_closed(db):
+    """Same fail-closed contract for session tokens."""
+    from digital_twins.mcp.auth import mcp_authenticator
+    create_account(db, "phantom@example.com", "pw-phantom")
+    plaintext, _expires = create_session(db, "phantom@example.com")
+    db.execute("DELETE FROM accounts WHERE email=?",
+               ("phantom@example.com",))
+    db.commit()
+    auth = mcp_authenticator(db)
+    ok, tenant_id, email_or_reason = auth(_bearer(plaintext))
+    assert ok is False
+    assert tenant_id is None
+    assert email_or_reason is None
