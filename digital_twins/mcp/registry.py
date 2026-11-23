@@ -53,6 +53,16 @@ class MCPContext:
         allowed for callers that construct an ``MCPContext`` directly
         (e.g. pre-007 tests); the KB tool bodies fail closed with
         ``config_not_loaded`` when it is ``None`` (007-R6e).
+    tenant_stores:
+        025-MCP: the ``(qdrant_collection, neo4j_database)`` pair
+        resolved for ``caller_tenant_id`` (``None`` → install tenant 1),
+        populated by the dispatch tenant-store gate
+        (``tenant_service.resolve_caller_stores``) before a body runs.
+        The bodies consume this instead of the config-keyed
+        ``qdrant_collection(cfg)`` / ``neo4j.database`` knobs.  The
+        field defaults to ``None`` (absent on contexts built before the
+        gate runs, e.g. unit tests); the gate always sets it for the
+        tenant-store tools before the body reads it.
     """
     db: Any
     caller_email: str | None
@@ -60,6 +70,7 @@ class MCPContext:
     caller_tenant_id: int | None = None
     agent_kind: str = ""
     config: Any = None
+    tenant_stores: tuple[str, str] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -197,6 +208,36 @@ def _kb_schedule_run_schema() -> dict:
             "agent_kind": _agent_kind_prop(),
         },
         "required": ["schedule_id"],
+    }
+
+
+def _research_run_schema() -> dict:
+    return {
+        "type": "object",
+        "properties": {
+            "topic": {
+                "type": "string",
+                "description":
+                    "The research topic/question to investigate (required).",
+            },
+            "max_results": {
+                "type": "integer",
+                "description":
+                    "Max web-search results to retrieve (1-20). "
+                    "Default 5.",
+            },
+            "ingest": {
+                "type": "boolean",
+                "description":
+                    "Whether to ingest the answer into the KB as a point "
+                    "(default false).",
+            },
+            "agent_kind": {
+                "type": "string",
+                "description": "Optional agent kind identifier.",
+            },
+        },
+        "required": ["topic"],
     }
 
 
@@ -396,17 +437,18 @@ def _kb_extraction_heal_schema() -> dict:
     }
 
 def build_tool_registry() -> list[dict]:
-    """Return the twelve MCP tools as a list of dicts.
+    """Return the MCP tool list as a list of dicts.
 
     Each dict has:
     - ``name``: the tool name (stable, agent-facing).
     - ``description``: a human-readable summary.
     - ``inputSchema``: a JSON-Schema object describing the arguments.
 
-    The six scheduler tools mirror 003 ``contracts/scheduler.md`` field
-    names exactly (R2).  The six KB tools carry full inputSchemas with
+    The scheduler tools mirror 003 ``contracts/scheduler.md`` field
+    names exactly (R2).  The KB tools carry full inputSchemas with
     real-behavior descriptions and error codes (007-R5a/R5b; 016 adds
-    kb_ingest_folder; 019b adds kb_extraction_heal).
+    kb_ingest_folder; 019b adds kb_extraction_heal; 028 adds
+    research_run).
     """
     return [
         {
@@ -528,5 +570,19 @@ def build_tool_registry() -> list[dict]:
                 "is None). No-op when `extraction.enabled` is false or "
                 "no Neo4j driver is configured.",
             "inputSchema": _kb_extraction_heal_schema(),
+        },
+        {
+            "name": "research_run",
+            "description":
+                "Run a deep-research topic (028): web search (Brave or "
+                "Bing, via `research.web_provider`) then LLM synthesis. "
+                "Accepts `topic` (required), optional `max_results` "
+                "(default 5) and `ingest` (default false). Errors: "
+                "`permission_denied` (reader role), `bad_request` "
+                "(missing topic), `research_disabled` (provider is "
+                "'disabled'), `provider_unconfigured` (no resolvable "
+                "credentials), `run_failed` (LLM/other exception), "
+                "`config_not_loaded` (config is None).",
+            "inputSchema": _research_run_schema(),
         },
     ]

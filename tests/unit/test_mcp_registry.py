@@ -46,8 +46,13 @@ EXTRACT_HEAL_TOOLS: set[str] = {
     "kb_extraction_heal",  # 019b, issue 6 (FR-3)
 }
 
+RESEARCH_RUN_TOOLS: set[str] = {
+    "research_run",  # 028 deep research
+}
+
 ALL_TOOLS: set[str] = (REAL_TOOLS | STUB_TOOLS
-                       | INGEST_FOLDER_TOOLS | EXTRACT_HEAL_TOOLS)
+                       | INGEST_FOLDER_TOOLS | EXTRACT_HEAL_TOOLS
+                       | RESEARCH_RUN_TOOLS)
 
 # Expected inputSchema field names per tool (the agent-facing contract, R2).
 # agent_kind is optional on every tool (R6).
@@ -81,6 +86,8 @@ EXPECTED_FIELDS: dict[str, set[str]] = {
     "kb_health": {"agent_kind"},
     # 019b, issue 6: no-arg heal (agent_kind recorded on heal audit rows)
     "kb_extraction_heal": {"agent_kind"},
+    # 028 deep research
+    "research_run": {"topic", "max_results", "ingest", "agent_kind"},
 }
 
 
@@ -103,11 +110,12 @@ def _by_name(tools: list[dict]) -> dict[str, dict]:
 # T005: exactly 10 tools, 6 real + 4 stubs
 # ---------------------------------------------------------------------------
 
-def test_returns_exactly_12_tools():
+def test_returns_exactly_13_tools():
     tools = _registry()
-    assert len(tools) == 12, (
-        f"build_tool_registry returned {len(tools)} tools, expected 12 "
-        "(6 real + 4 stubs + 1 ingest_folder + 1 extraction_heal, 019b)"
+    assert len(tools) == 13, (
+        f"build_tool_registry returned {len(tools)} tools, expected 13 "
+        "(6 real + 4 stubs + 1 ingest_folder + 1 extraction_heal + "
+        "1 research_run, 028)"
     )
 
 

@@ -13,6 +13,10 @@ BUILTIN_MODULES = {
     "paperclip": "digital_twins.sources.paperclip",
     "yahoo": "digital_twins.sources.imap_mail",
     "gmail": "digital_twins.sources.imap_mail",
+    "codex": "digital_twins.sources.codex",
+    "opencode": "digital_twins.sources.opencode",
+    "multica": "digital_twins.sources.multica",
+    "gemini": "digital_twins.sources.gemini",
 }
 
 

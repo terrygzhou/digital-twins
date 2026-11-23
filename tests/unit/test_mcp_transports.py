@@ -299,10 +299,17 @@ def test_http_service_token_reaches_dispatch(db, monkeypatch):
 # CLI: serve-mcp subcommand (T028) + mcp extra (T029)
 # ---------------------------------------------------------------------------
 
-def test_serve_mcp_cli_command_exists():
+def test_serve_mcp_cli_command_exists(tmp_path, monkeypatch):
     """digital-twins serve-mcp --transport {stdio,http} [--port N] exists."""
     from click.testing import CliRunner
     from digital_twins.cli import cli
+
+    # Isolated config + state dirs so load()/connect() don't touch ~/.digital-twins
+    config_dir = tmp_path / "config"
+    state_dir = tmp_path / "state"
+    monkeypatch.setenv("KB_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("KB_STATE_DIR", str(state_dir))
+    monkeypatch.chdir(tmp_path)
 
     runner = CliRunner()
     res = runner.invoke(cli, ["serve-mcp", "--help"])
@@ -313,10 +320,17 @@ def test_serve_mcp_cli_command_exists():
     assert "http" in res.output
 
 
-def test_serve_mcp_rejects_unknown_transport():
+def test_serve_mcp_rejects_unknown_transport(tmp_path, monkeypatch):
     """--transport with an invalid value exits non-zero (click Choice)."""
     from click.testing import CliRunner
     from digital_twins.cli import cli
+
+    # Isolated config + state dirs so load()/connect() don't touch ~/.digital-twins
+    config_dir = tmp_path / "config"
+    state_dir = tmp_path / "state"
+    monkeypatch.setenv("KB_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("KB_STATE_DIR", str(state_dir))
+    monkeypatch.chdir(tmp_path)
 
     runner = CliRunner()
     res = runner.invoke(cli, ["serve-mcp", "--transport", "carrier-pigeon"])

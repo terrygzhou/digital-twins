@@ -304,3 +304,203 @@ def _tenant_service_authenticator(db, *, surface_tenant: int):
 # The test asserts the *contract* (a token from tenant A is
 # rejected by tenant B's surface); the implementation detail (where
 # the 401 is raised) is the T010 threading's job.
+
+
+# ---------------------------------------------------------------------------
+# 027 P1: owner-filter omission / scoping at the dispatch level
+# (tasks.md T007, T008)
+#
+# These two tests exercise the *row-level* scoping contract end-to-end
+# through the dispatch-level ``kb_search`` body, asserting that the
+# in-memory Qdrant's row set actually respects the caller's owner filter
+# (or its omission).  They complement the unit tests in
+# ``test_mcp_kb_search.py`` (T001–T004), which pin the *filter shape*
+# via a capture-based fake client; here the filter is applied to a real
+# (in-memory) Qdrant and the result is the row set the caller sees.
+#
+# The seed pattern: a single provisioned tenant's ``kb-<slug>``
+# collection holds several points, each stamped with a *different*
+# ``meta.owner_tag`` (the pipeline write-path contract: the pipeline
+# writes ``payload["owner_tag"]``; the 026 dispatch-side filter key is
+# ``meta.owner_tag`` — the Qdrant field path for a payload-level
+# ``owner_tag`` key).
+#
+# T007 (service principal): caller_email=None → the dispatch body omits
+# the owner filter entirely (query_filter=None) → every point in the
+# tenant collection is returned, regardless of owner_tag.
+#
+# T008 (personal caller): caller_email="user@x.com" → the dispatch body
+# applies the owner filter (meta.owner_tag == "user@x.com-ingest") →
+# only the caller's own points are returned; other owners' points are
+# excluded.
+# ---------------------------------------------------------------------------
+
+def _seed_kb_points(qdrant, collection: str, owner_tags: list[str]) -> list[str]:
+    """Seed ``collection`` with one point per ``owner_tag`` (a distinct
+    deterministic UUID per tag), each carrying the owner_tag in the
+    payload under the key ``owner_tag``.
+
+    The Qdrant filter key the 026 dispatch body matches on is
+    ``meta.owner_tag`` (a nested-field path); the pipeline writes the
+    tag under the payload key ``owner_tag``.  For the test we match
+    the pipeline's write path: the payload key is ``owner_tag`` and the
+    Qdrant filter expression is ``meta.owner_tag`` (the dispatch body
+    builds ``FieldCondition(key="meta.owner_tag", ...)``).  The
+    in-memory Qdrant resolves the dotted key against the payload dict;
+    to keep the test's seed and the dispatch's filter in sync, we seed
+    each point with ``payload["meta"]["owner_tag"] = tag`` so the
+    dotted-key filter matches.
+    """
+    ids: list[str] = []
+    for tag in owner_tags:
+        pid = str(uuid.uuid5(
+            uuid.NAMESPACE_DNS, f"kb-seed:kb-tenant:owner={tag}:0"))
+        qdrant.upsert(collection, [
+            PointStruct(
+                id=pid,
+                vector=[0.5] * 384,
+                payload={
+                    "text": f"seed content for owner {tag}",
+                    "meta": {"owner_tag": tag},
+                },
+            ),
+        ])
+        ids.append(pid)
+    return ids
+
+
+def test_t007_service_principal_owner_filter_omission(tmp_path, monkeypatch):
+    """027 T007 (integration, row-level): a per-tenant service principal
+    (``caller_email=None``) calling ``kb_search`` against a provisioned
+    tenant's ``kb-<slug>`` collection returns *every* point in that
+    collection, because the dispatch body omits the owner filter when
+    ``ctx.caller_email is None``.
+
+    Seed: three points in ``kb-alpha``, each with a distinct
+    ``meta.owner_tag``.  The service-principal query (no filter) must
+    return all three.
+
+    The tenant collection boundary (025/026) is the scoping contract
+    for service principals — the collection is already tenant-owned,
+    so no owner filter is applied.
+    """
+    import digital_twins.mcp.dispatch as dispatch_mod
+    from digital_twins.mcp.registry import MCPContext
+    from digital_twins.state.db import connect
+
+    qdrant = QdrantClient(":memory:")
+    db = connect(str(tmp_path / "state"))
+    migrate(db)
+
+    # Provision a single tenant; the gate will bind
+    # ctx.tenant_stores = ("kb-alpha", "alpha").
+    tenant_a = tenant_service.provision_tenant(
+        db, "alpha", "Alpha Corp", dimension=384, qdrant_client=qdrant)
+    coll_a, _ = tenant_service.resolve_stores(db, tenant_a)
+    assert coll_a == "kb-alpha"
+
+    # Seed three points, each with a distinct owner_tag.
+    _seed_kb_points(qdrant, coll_a, [
+        "alice@example.com-ingest",
+        "bob@example.com-ingest",
+        "carol@example.com-ingest",
+    ])
+
+    # The config the dispatch body uses to resolve the Qdrant client
+    # and the query embedding.  The real QdrantClient is the in-memory
+    # fixture; we monkey-patch _resolve_qdrant_client so the dispatch
+    # body uses it directly (no live Qdrant server required).
+    cfg = {
+        "qdrant": {"url": "https://q.example:6333", "api_key": None},
+        "embedding": {"model": "BAAI/bge-small-en-v1.5", "device": "cpu"},
+    }
+
+    def fake_qdrant_client(_cfg):
+        return qdrant
+
+    def fake_embed_query(_cfg, _text):
+        return [0.5] * 384
+
+    monkeypatch.setattr(dispatch_mod, "_resolve_qdrant_client",
+                       fake_qdrant_client, raising=False)
+    monkeypatch.setattr(dispatch_mod, "_embed_query",
+                       fake_embed_query, raising=False)
+
+    # Service principal: caller_email is None, caller_tenant_id bound to
+    # the provisioned tenant.  The 026 gate sets ctx.tenant_stores.
+    ctx = MCPContext(db, None, "reader", tenant_a, "hermes",
+                     config=cfg)
+    result = dispatch_mod.dispatch(ctx, "kb_search", {"query": "hello"})
+
+    assert result["ok"] is True, (
+        f"service-principal kb_search should succeed, got {result!r}")
+    rows = result["results"]
+    # All three seeded points are returned — the owner filter is
+    # omitted, so no owner_tag scoping applies within the tenant
+    # collection.
+    assert len(rows) == 3, (
+        f"service principal (caller_email=None) must see all 3 points "
+        f"in the tenant collection; got {len(rows)}: {rows!r}")
+
+
+def test_t008_personal_caller_owner_filter_scoped_to_self(tmp_path, monkeypatch):
+    """027 T008 (integration, row-level): a personal caller
+    (``caller_email="alice@example.com"``) calling ``kb_search`` against
+    a provisioned tenant's ``kb-<slug>`` collection returns *only* the
+    caller's own points — points stamped with other owners'
+    ``meta.owner_tag`` are excluded by the owner filter the dispatch
+    body applies for non-None callers.
+
+    Seed: three points, one per owner.  The personal-caller query
+    (owner filter on ``meta.owner_tag == "alice@example.com-ingest"``)
+    must return exactly one point: the caller's own.
+    """
+    import digital_twins.mcp.dispatch as dispatch_mod
+    from digital_twins.mcp.registry import MCPContext
+    from digital_twins.state.db import connect
+
+    qdrant = QdrantClient(":memory:")
+    db = connect(str(tmp_path / "state"))
+    migrate(db)
+
+    tenant_a = tenant_service.provision_tenant(
+        db, "alpha", "Alpha Corp", dimension=384, qdrant_client=qdrant)
+    coll_a, _ = tenant_service.resolve_stores(db, tenant_a)
+
+    # Three owners; the caller is alice.
+    _seed_kb_points(qdrant, coll_a, [
+        "alice@example.com-ingest",
+        "bob@example.com-ingest",
+        "carol@example.com-ingest",
+    ])
+
+    cfg = {
+        "qdrant": {"url": "https://q.example:6333", "api_key": None},
+        "embedding": {"model": "BAAI/bge-small-en-v1.5", "device": "cpu"},
+    }
+
+    def fake_qdrant_client(_cfg):
+        return qdrant
+
+    def fake_embed_query(_cfg, _text):
+        return [0.5] * 384
+
+    monkeypatch.setattr(dispatch_mod, "_resolve_qdrant_client",
+                       fake_qdrant_client, raising=False)
+    monkeypatch.setattr(dispatch_mod, "_embed_query",
+                       fake_embed_query, raising=False)
+
+    # Personal caller: alice is bound to the provisioned tenant.
+    caller = "alice@example.com"
+    ctx = MCPContext(db, caller, "reader", tenant_a, "hermes",
+                     config=cfg)
+    result = dispatch_mod.dispatch(ctx, "kb_search", {"query": "hello"})
+
+    assert result["ok"] is True, (
+        f"personal-caller kb_search should succeed, got {result!r}")
+    rows = result["results"]
+    # Only alice's point is returned; bob's and carol's are excluded
+    # by the owner filter.
+    assert len(rows) == 1, (
+        f"personal caller alice must see only her own 1 point; "
+        f"got {len(rows)} rows: {rows!r}")

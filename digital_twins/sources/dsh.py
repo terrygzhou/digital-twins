@@ -1,4 +1,4 @@
-"""`dsh` source: dsh session store (<dir>/<project>/<sid>/session.jsonl.zstd)."""
+"""`dsh` source: dsh session store (<dir>/<project>/<sid>/session*.zstd)."""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ class DshSource(Source):
         cutoff = datetime.now(timezone.utc).timestamp() - self.window_hours * 3600
         if self.dir is None:
             return
-        for f in sorted(self.dir.glob("*/*/session.jsonl.zstd")):
+        for f in sorted(self.dir.glob("*/*/session*.zstd")):
             data = flatten_dsh(f)
             last = last_message_ts(data)
             if last is None or last.timestamp() < cutoff:

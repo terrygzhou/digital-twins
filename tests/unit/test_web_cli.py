@@ -269,8 +269,8 @@ def test_web_subcommand_reuses_pre_command(tmp_path):
         try:
             version = conn.execute(
                 "PRAGMA user_version").fetchone()[0]
-            assert version == 6, (
-                f"expected migrated v6 schema, got user_version "
+            assert version == 7, (
+                f"expected migrated v7 schema, got user_version "
                 f"{version}")
             # The accounts table exists (part of the migrated schema).
             tables = {row[0] for row in conn.execute(

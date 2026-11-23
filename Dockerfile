@@ -15,6 +15,9 @@ WORKDIR /app
 COPY . .
 RUN pip install --no-cache-dir .[local-embedding]
 
+# Agent-session dependencies (dsh zstd decompression, hermes CLI).
+RUN pip install --no-cache-dir zstandard hermes-agent
+
 # The package's state directory (KB_STATE_DIR default resolves here at runtime;
 # the config layer sets the actual path — this is just a writable volume mount
 # point, not a host path).

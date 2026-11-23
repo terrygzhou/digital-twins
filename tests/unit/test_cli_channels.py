@@ -24,9 +24,11 @@ from digital_twins.cli import cli
 
 @pytest.fixture
 def cfg(tmp_path, monkeypatch):
-    """Isolated config dir + cwd (001 CLI test pattern)."""
+    """Isolated config dir + state dir + cwd (001 CLI test pattern)."""
     config_dir = tmp_path / "config"
+    state_dir = tmp_path / "state"
     monkeypatch.setenv("KB_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("KB_STATE_DIR", str(state_dir))
     monkeypatch.chdir(tmp_path)
     return config_dir
 
@@ -49,7 +51,7 @@ def test_channels_list_fresh_all_builtins_disabled(cfg):
     r = _run(cfg, "list")
     assert r.exit_code == 0, r.output
     out = r.output
-    for name in ("dsh", "fs", "gmail", "hermes", "paperclip", "pi", "yahoo"):
+    for name in ("codex", "dsh", "fs", "gemini", "gmail", "hermes", "multica", "opencode", "paperclip", "pi", "yahoo"):
         line = next(
             (ln for ln in out.splitlines() if ln.split() and ln.split()[0] == name),
             "")
@@ -59,7 +61,7 @@ def test_channels_list_fresh_all_builtins_disabled(cfg):
     # rows sorted alphabetically (skip the header row)
     names = [ln.split()[0] for ln in out.splitlines()[1:] if ln.split()]
     assert names == sorted(names), names
-    assert len(names) == 7, names
+    assert len(names) == 11, names
     # headers name the columns
     assert "credential" in out
     assert "prerequisites" in out

@@ -500,3 +500,144 @@ def test_kb_search_query_response_shape(db, monkeypatch):
     assert result["results"][0]["source_url"] == "high"
     scores = [r["score"] for r in result["results"]]
     assert scores == sorted(scores, reverse=True)
+
+
+# ---------------------------------------------------------------------------
+# 027 P1: owner-filter omission for service principals (tasks.md T001–T004)
+#
+# design.md decision: when ``ctx.caller_email`` is None (a per-tenant
+# service principal, auth tier 2), ``_kb_search_body`` omits the
+# ``meta.owner_tag`` owner filter entirely — the ``kb-<slug>`` tenant
+# collection boundary is enough.  The pre-fix behavior built a
+# ``MatchValue(value=owner_tag_for(None))`` == ``"None-ingest"`` filter,
+# a dead filter matching no point in the tenant collection.
+# ---------------------------------------------------------------------------
+
+def test_kb_search_none_caller_omits_owner_filter(db, monkeypatch):
+    """027 T001 (RED): ``kb_search`` with ``caller_email=None`` (a
+    per-tenant service principal, auth tier 2) passes ``query_filter=None``
+    to ``query_points`` — no ``meta.owner_tag`` FieldCondition at all.
+
+    The tenant collection boundary (025/026 ``ctx.tenant_stores``) is
+    the scoping contract for service principals; the pre-fix code built a
+    ``"None-ingest"`` dead filter that matched no point.
+    """
+    import digital_twins.mcp.dispatch as dispatch_mod
+    from qdrant_client.models import FieldCondition, Filter, MatchValue
+
+    rows = [
+        _FakeQueryPoint(0.7, {"source_url": "u", "text": "t",
+                              "source": "fs", "chunk_index": 0}),
+    ]
+    captured = []
+
+    def fake_qdrant_client(cfg):
+        client = _FakeQdrantClient(rows=rows)
+        captured.append(client)
+        return client
+
+    def fake_embed_query(cfg, text):
+        return [0.1] * 384
+
+    monkeypatch.setattr(dispatch_mod, "_resolve_qdrant_client",
+                        fake_qdrant_client, raising=False)
+    monkeypatch.setattr(dispatch_mod, "_embed_query",
+                        fake_embed_query, raising=False)
+
+    # Service principal: caller_email is None.  Provision a tenant (slug
+    # "kb-pk") so the 026 tenant-store gate binds ("kb-kb-pk", "kb-pk")
+    # via ctx.caller_tenant_id → resolve_caller_stores (the gate always
+    # runs for _TENANT_STORE_TOOLS and overrides any pre-set value).
+    from digital_twins.tenant_service import provision_tenant
+    tid = provision_tenant(db, "kb-pk", dimension=384)
+
+    ctx = MCPContext(db, None, "reader", tid, "hermes",
+                     config=dict(_BASE_CFG))
+
+    result = dispatch(ctx, "kb_search", {"query": "hello"})
+
+    assert result["ok"] is True, (
+        f"expected ok=True for the service-principal search, got {result!r}")
+    assert len(captured) == 1
+    call = captured[0].calls[0]
+    # The owner filter is omitted entirely — no FieldCondition at all.
+    assert call["query_filter"] is None, (
+        f"service principal (caller_email=None) must pass query_filter=None; "
+        f"got {call['query_filter']!r}")
+    # And the tenant collection is used verbatim (026 FR-1 binding).
+    assert call["collection"] == "kb-kb-pk"
+    # Guard: the filter we would build for a personal caller is NOT None,
+    # so the omission is meaningful (not a vacuous pass of None either way).
+    personal_filter = Filter(must=[FieldCondition(
+        key="meta.owner_tag",
+        match=MatchValue(value=owner_tag_for("user@x.com")))])
+    assert call["query_filter"] != personal_filter
+
+
+def test_kb_search_personal_caller_keeps_owner_filter(db, monkeypatch):
+    """027 T003 (regression guard): ``kb_search`` with a personal
+    ``caller_email`` still applies the owner filter — the owner-scoped
+    ``meta.owner_tag`` FieldCondition on the caller's tag is unchanged.
+    """
+    import digital_twins.mcp.dispatch as dispatch_mod
+    from qdrant_client.models import FieldCondition, Filter, MatchValue
+
+    rows = []
+    captured = []
+
+    def fake_qdrant_client(cfg):
+        client = _FakeQdrantClient(rows=rows)
+        captured.append(client)
+        return client
+
+    def fake_embed_query(cfg, text):
+        return [0.1] * 384
+
+    monkeypatch.setattr(dispatch_mod, "_resolve_qdrant_client",
+                        fake_qdrant_client, raising=False)
+    monkeypatch.setattr(dispatch_mod, "_embed_query",
+                        fake_embed_query, raising=False)
+
+    caller = "carol@example.com"
+    dispatch(_ctx(db, config=dict(_BASE_CFG), email=caller), "kb_search",
+             {"query": "hello"})
+
+    expected_filter = Filter(must=[FieldCondition(
+        key="meta.owner_tag",
+        match=MatchValue(value=owner_tag_for(caller)))])
+    assert len(captured) == 1
+    assert captured[0].calls[0]["query_filter"] == expected_filter
+
+
+def test_kb_search_svc_caller_filters_on_svc_tag(db, monkeypatch):
+    """027 T004 (regression guard): ``kb_search`` with the shared service
+    token (``caller_email="svc@dt.local"``) filters on
+    ``"svc@dt.local-ingest"`` — the tag stamped on the ~9,415 live points
+    in the install-tenant ``kb-kb-pk`` collection."""
+    import digital_twins.mcp.dispatch as dispatch_mod
+    from qdrant_client.models import FieldCondition, Filter, MatchValue
+
+    rows = []
+    captured = []
+
+    def fake_qdrant_client(cfg):
+        client = _FakeQdrantClient(rows=rows)
+        captured.append(client)
+        return client
+
+    def fake_embed_query(cfg, text):
+        return [0.1] * 384
+
+    monkeypatch.setattr(dispatch_mod, "_resolve_qdrant_client",
+                        fake_qdrant_client, raising=False)
+    monkeypatch.setattr(dispatch_mod, "_embed_query",
+                        fake_embed_query, raising=False)
+
+    dispatch(_ctx(db, config=dict(_BASE_CFG), email="svc@dt.local"),
+             "kb_search", {"query": "hello"})
+
+    expected_filter = Filter(must=[FieldCondition(
+        key="meta.owner_tag",
+        match=MatchValue(value="svc@dt.local-ingest"))])
+    assert len(captured) == 1
+    assert captured[0].calls[0]["query_filter"] == expected_filter
