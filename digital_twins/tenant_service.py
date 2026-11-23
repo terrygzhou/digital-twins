@@ -250,6 +250,52 @@ def resolve_stores(conn: sqlite3.Connection,
     return (collection, database)
 
 
+class QdrantUnavailable(TenantError):
+    """No Qdrant/state DB handle is available for this request.
+
+    Raised by :func:`resolve_caller_stores` when the caller context
+    carries no ``db`` handle.  The dispatch and web surfaces map this
+    to the 503 ``qdrant_unavailable`` contract (same remediation
+    string the dispatch bodies use — never a traceback).
+
+    >>> raise QdrantUnavailable("ctx.db is None")
+    Traceback (most recent call last):
+        ...
+    QdrantUnavailable: ctx.db is None
+    """
+
+
+def resolve_caller_stores(ctx) -> tuple[str, str]:
+    """Resolve the caller's tenant stores from an ``MCPContext`` (025).
+
+    Shared helper for the MCP dispatch bodies and the web KB search
+    surface: binds the caller to their tenant's
+    ``(qdrant_collection, neo4j_database)`` pair.
+
+    Contract:
+
+    - ``tenant_id = ctx.caller_tenant_id or 1`` — a ``None``
+      ``caller_tenant_id`` (personal-token / session-token principals)
+      is scoped to the install tenant (id 1), which carries the
+      legacy shared collection + default DB until the T2 backfill
+      retires them.
+    - Delegates to :func:`resolve_stores` and returns its tuple.
+    - Propagates :class:`UnknownTenant` (auth maps to 404 — no such
+      tenant binding) and :class:`SuspendedTenant` (auth maps to
+      403 — tenant suspended).
+    - ``ctx.db is None`` → :class:`QdrantUnavailable` (the 503
+      contract, checked *before* any SQL so a missing handle never
+      surfaces as an ``AttributeError`` from ``conn.execute``).
+
+    ``ctx`` may be an :class:`~digital_twins.mcp.registry.MCPContext`
+    or any stand-in exposing ``.db`` and ``.caller_tenant_id``.
+    """
+    if ctx.db is None:
+        raise QdrantUnavailable("ctx.db is None")
+    tenant_id = ctx.caller_tenant_id or 1
+    return resolve_stores(ctx.db, tenant_id)
+
+
 # ---------------------------------------------------------------------------
 # provisioning (T007)
 # ---------------------------------------------------------------------------

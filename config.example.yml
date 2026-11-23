@@ -71,6 +71,19 @@ embedding:
   endpoint: ""                    # optional hosted-embedding OpenAI-compatible endpoint, e.g. http://embed:9000/v1 (env: KB_EMBEDDING__ENDPOINT)
   api_key: ""                     # bearer token for embedding.endpoint, when it requires one (env: KB_EMBEDDING__API_KEY)
 
+# --- Deep Research (026 — web research + KB ingestion) ---
+# When enabled, the research pipeline queries a web search provider for a
+# topic, synthesises results via LLM, and optionally ingests the top
+# results into the Qdrant KB collection.
+# web_provider: one of "tavily", "serpapi", "searxng", "disabled".
+research:
+  web_provider: disabled       # env: KB_RESEARCH__WEB_PROVIDER
+  tavily_api_key: ""           # env: KB_RESEARCH__TAVILY_API_KEY (required when web_provider=tavily)
+  serpapi_key: ""              # env: KB_RESEARCH__SERPAPI_KEY (required when web_provider=serpapi)
+  searxng_url: ""              # env: KB_RESEARCH__SEARXNG_URL (required when web_provider=searxng)
+  max_results: 5               # env: KB_RESEARCH__MAX_RESULTS (1–50)
+  ingest: false                # env: KB_RESEARCH__INGEST (true = persist top results into KB)
+
 # --- Chunking ---
 chunking:
   max_chars: 800                  # env: KB_CHUNKING__MAX_CHARS
@@ -144,6 +157,26 @@ sources:
       # binary payloads (photos, .mov, .exe) still reach the embedder when
       # small enough. Keep filter_enabled on; do NOT widen supported_exts
       # to cover binary types. See sources/fs.py module docstring.
+  codex:
+    enabled: false       # env: KB_SOURCES__CODEX__ENABLED
+    max_items: 200       # env: KB_SOURCES__CODEX__MAX_ITEMS
+    timeout_s: 1500      # env: KB_SOURCES__CODEX__TIMEOUT_S
+    # extra: { sessions_dir: "" }   # readable codex sessions dir (prerequisite)
+  opencode:
+    enabled: false       # env: KB_SOURCES__OPENCODE__ENABLED
+    max_items: 200       # env: KB_SOURCES__OPENCODE__MAX_ITEMS
+    timeout_s: 1500      # env: KB_SOURCES__OPENCODE__TIMEOUT_S
+    # extra: { sessions_dir: "" }   # readable opencode sessions dir (prerequisite)
+  multica:
+    enabled: false       # env: KB_SOURCES__MULTICA__ENABLED
+    max_items: 200       # env: KB_SOURCES__MULTICA__MAX_ITEMS
+    timeout_s: 1500      # env: KB_SOURCES__MULTICA__TIMEOUT_S
+    # extra: { sessions_dir: "" }   # readable multica sessions dir (prerequisite)
+  gemini:
+    enabled: false       # env: KB_SOURCES__GEMINI__ENABLED
+    max_items: 200       # env: KB_SOURCES__GEMINI__MAX_ITEMS
+    timeout_s: 1500      # env: KB_SOURCES__GEMINI__TIMEOUT_S
+    # extra: { sessions_dir: "" }   # readable gemini sessions dir (prerequisite)
 
   # Custom (user-defined) sources — no package update needed.
   # Example: a user-defined source named "mytool". Add such a block to your

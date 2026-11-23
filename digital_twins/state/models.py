@@ -378,6 +378,38 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+# --- 028 Deep Research (v7) -----------------------------------------------
+
+DDL_V7 = """
+-- research_runs: one row per deep-research invocation.
+-- 028-deep-research: pluggable web-search provider + LLM synthesis
+-- + optional KB ingestion.  status distinguishes success/failure/disabled.
+CREATE TABLE IF NOT EXISTS research_runs (
+    run_id              TEXT PRIMARY KEY,
+    topic               TEXT NOT NULL,
+    provider            TEXT NOT NULL,
+    status              TEXT NOT NULL
+                        CHECK (status IN ('success', 'failure', 'disabled')),
+    created_at          TEXT NOT NULL,
+    finished_at         TEXT,
+    ingested_point_ids  TEXT NOT NULL DEFAULT '',
+    answer              TEXT NOT NULL DEFAULT '',
+    error               TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_research_runs_status
+    ON research_runs (status, created_at DESC);
+"""
+
+
+def apply_v7(conn) -> None:
+    """Apply the v7 deep-research schema (028).
+
+    Purely additive: creates ``research_runs`` table + index if they do
+    not already exist.  Idempotent — safe to re-run.
+    """
+    conn.executescript(DDL_V7)
+
+
 # --- highwater (resumability, NFR-9) --------------------------------------
 
 def upsert_highwater(conn, source: str, item_key: str, last_key: str,

@@ -61,8 +61,11 @@ def _make_folder(tmp_path):
 
 
 class _FakeCursor:
+    def __init__(self, fetchone_result=None):
+        self._fetchone_result = fetchone_result
+
     def fetchone(self):
-        return None
+        return self._fetchone_result
 
     def fetchall(self):
         return []
@@ -77,10 +80,17 @@ class _FakeDb:
     The real pipeline's audit + highwater seams need an execute/commit
     surface; a no-op keeps the pipeline seam test able to exercise the
     real run_pipeline without a database.
+
+    ``execute`` returns a cursor whose ``fetchone`` yields the install
+    tenant row (id 1, empty-string pair — the legacy shared collection)
+    so that ``resolve_caller_stores`` succeeds for callers whose
+    ``caller_tenant_id`` is None (the 026 gate's default tenant).
     """
 
+    _TENANT_ROW = ("", "", "active")  # install tenant 1 legacy pair
+
     def execute(self, *a, **kw):
-        return _FakeCursor()
+        return _FakeCursor(fetchone_result=self._TENANT_ROW)
 
     def commit(self):
         pass
@@ -243,7 +253,7 @@ def test_run_failed(tmp_path, monkeypatch):
 def test_registry_exposes_eleventh_tool():
     from digital_twins.mcp.registry import build_tool_registry
     tools = {t["name"]: t for t in build_tool_registry()}
-    assert len(tools) == 12
+    assert len(tools) == 13
     assert "kb_ingest_folder" in tools
     assert "kb_extraction_heal" in tools  # 019b, issue 6
     schema = tools["kb_ingest_folder"]["inputSchema"]

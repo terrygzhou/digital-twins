@@ -3,6 +3,13 @@
 ``dispatch(ctx, tool_name, args)`` runs the per-tool pipeline:
 
 1. **Role-gate** via ``accounts.require_capability``.
+1b. **Tenant store-resolution** (feature 025) via
+    ``tenant_service.resolve_caller_stores`` for the KB tools: a
+    suspended tenant → ``tenant_suspended`` (403-class), a deleted
+    tenant → ``tenant_unknown`` (404-class), no open DB handle →
+    ``qdrant_unavailable`` (503).  The resolved
+    ``(qdrant_collection, neo4j_database)`` pair is carried on
+    ``ctx.tenant_stores`` for the bodies.
 2. **Owner-scope** via ``can_access_schedule`` (when the tool targets a
    schedule).
 3. **Tool body** — a callable from the ``tool_bodies`` dict.
@@ -26,6 +33,12 @@ from ..accounts import owner_tag_for, require_capability, RoleDenied
 from ..config.schema import get as _cfg_get
 from ..health import qdrant_collection
 from ..ingest.pipeline import PrerequisiteError, run_pipeline  # noqa: F401 — monkeypatch seam
+from ..tenant_service import (
+    QdrantUnavailable,
+    SuspendedTenant,
+    UnknownTenant,
+    resolve_caller_stores,
+)
 from .acl import can_access_schedule
 from .registry import MCPContext
 
@@ -42,6 +55,7 @@ TOOL_CAPABILITIES: dict[str, str] = {
     "kb_schedule_delete": "schedule_crud",
     "kb_ingest_folder": "trigger_run",
     "kb_schedule_run": "trigger_run",
+    "research_run": "trigger_run",
     "kb_run_history": "view_own_history",
 }
 
@@ -54,6 +68,22 @@ _SCHEDULE_TARGETING: set[str] = {
     "kb_schedule_update",
     "kb_schedule_delete",
     "kb_schedule_run",
+}
+
+# 025: the KB tools whose store access is tenant-scoped (a tenant's own
+# Qdrant collection + Neo4j database, not the config-keyed shared pair).
+# The dispatch tenant-store gate resolves the caller's stores up front and
+# carries them on ctx.tenant_stores; scheduler tools stay tenant-agnostic
+# (the schedules table is shared).
+_TENANT_STORE_TOOLS: set[str] = {
+    "kb_search",
+    "kb_ingest",
+    "kb_ingest_folder",
+    "kb_extraction_heal",
+    # 026: kb_chat is a 501-surface (no Qdrant work) but the gate must
+    # still run so an unknown/suspended tenant gets 404/403 *before*
+    # the 501 stub is returned.
+    "kb_chat",
 }
 
 # ---------------------------------------------------------------------------
@@ -246,12 +276,20 @@ def _resolve_mcp_run_config(db):
     return load()
 
 
-def _resolve_qdrant_factory(config):
+def _resolve_qdrant_factory(config, collection: str = ""):
     """Zero-arg factory returning the configured Qdrant client (lazy).
 
     Mirrors ``scheduler.loop._qdrant_factory``: the client is only
     constructed after the prerequisite check passes.  Tests monkeypatch this
     to hand back an in-memory client.
+
+    ``collection`` (025 multi-tenant, task T2): when the caller passes a
+    resolved collection name, it is passed through as
+    ``collection_name=`` so that every per-tenant write path lands in the
+    tenant's ``kb-<slug>`` collection instead of the legacy global
+    (unnamed) collection.  An empty string (the install tenant) keeps the
+    legacy behavior — the constructor falls back to the configured or
+    default collection name.
     """
     from ..config.schema import get
 
@@ -263,8 +301,10 @@ def _resolve_qdrant_factory(config):
             raise SchemaError(
                 "qdrant.url is not set — run setup or set KB_QDRANT__URL")
         from qdrant_client import QdrantClient
-        return QdrantClient(
-            url=url, api_key=get(config, "qdrant.api_key") or None)
+        kwargs: dict = dict(url=url, api_key=get(config, "qdrant.api_key") or None)
+        if collection:
+            kwargs["collection_name"] = collection
+        return QdrantClient(**kwargs)
 
     return factory
 
@@ -753,23 +793,40 @@ def _kb_search_body(ctx: MCPContext, args: dict) -> dict:
     """Owner-scoped Qdrant vector search (007-R1, mirrors 006's
     ``web/app.py::_handle_kb_search``).
 
+    Called only through :func:`dispatch` for ``_TENANT_STORE_TOOLS``,
+    so the 026 FR-1 gate has already set ``ctx.tenant_stores`` to the
+    caller's ``(qdrant_collection, neo4j_database)`` pair (or
+    ``("", "")`` for the install tenant).  The body reads
+    ``ctx.tenant_stores[0]`` directly — a direct body call that
+    bypasses the gate is a caller bug, not a supported path.
+
     Order of operations:
       1. Fail-closed guard (config None → ``config_not_loaded``).
       2. Validate ``query`` (blank/missing/non-str →
          ``bad_request "query must be a non-empty string"`` — 006's exact
          400 message, **before** any Qdrant/embedding work).
       3. Clamp ``limit`` (default 5, cap 100; non-int → 5).
-      4. ``owner_tag = owner_tag_for(ctx.caller_email)``.
+      4. ``owner_tag = None`` for service principals
+         (``ctx.caller_email is None``); otherwise
+         ``owner_tag = owner_tag_for(ctx.caller_email)``.  The
+         ``meta.owner_tag`` owner filter is applied only when
+         ``owner_tag is not None`` — for a service principal the
+         tenant collection boundary (026) is the scoping contract
+         (027: no ``"None-ingest"`` dead filter).
       5. ``_resolve_qdrant_client(ctx.config)`` (006 ``_qdrant_client``
          pattern; unconfigured/construction/transport failure →
          ``qdrant_unavailable`` + the exact 006 remediation).
       6. Pooled ``_embed_query(ctx.config, text)`` (the heavy model loads
          once, not per request; load failure → ``embedding_unavailable``
          naming ``embedding.model``).
-      7. ``query_points(qdrant_collection(ctx.config), query=<vec>,
+      7. ``query_points(ctx.tenant_stores[0] or qdrant_collection(ctx.config),
+         query=<vec>,
          query_filter=Filter(must=[FieldCondition(key='meta.owner_tag',
-         match=MatchValue(value=owner_tag))]), limit=limit,
-         with_payload=True)`` — the 006 filter verbatim.
+         match=MatchValue(value=owner_tag))]) if owner_tag is not None
+         else None,
+         limit=limit,
+         with_payload=True)`` — the 006 filter verbatim, applied only
+         for personal callers.
       8. Map rows to ``{score, source_url, text, source, chunk_index}``,
          sort descending by score, return ``{"ok": True, "results": [...],
          "count": N}``.
@@ -793,7 +850,10 @@ def _kb_search_body(ctx: MCPContext, args: dict) -> dict:
         limit = 5
     limit = max(1, min(limit, 100))
 
-    owner_tag = owner_tag_for(ctx.caller_email)
+    owner_tag = (
+        None if ctx.caller_email is None
+        else owner_tag_for(ctx.caller_email)
+    )
 
     try:
         client = _resolve_qdrant_client(ctx.config)
@@ -855,12 +915,23 @@ def _kb_search_body(ctx: MCPContext, args: dict) -> dict:
 
     try:
         from qdrant_client.models import FieldCondition, Filter, MatchValue
-        coll = qdrant_collection(ctx.config)
+        # 026 tenant-store binding: the gate (FR-1, _TENANT_STORE_TOOLS)
+        # already resolved the caller's stores via resolve_caller_stores
+        # and set ctx.tenant_stores = (qdrant_collection, neo4j_database).
+        # For the install tenant that pair is ("", "") — fall back to
+        # qdrant_collection(ctx.config) to preserve the legacy behavior.
+        # For a provisioned tenant it is ("kb-<slug>", "<slug>") — use
+        # the tenant collection verbatim.
+        coll = ctx.tenant_stores[0] or qdrant_collection(ctx.config)
         results = client.query_points(
             coll,
             query=query_vector,
-            query_filter=Filter(must=[FieldCondition(
-                key="meta.owner_tag", match=MatchValue(value=owner_tag))]),
+            query_filter=(
+                Filter(must=[FieldCondition(
+                    key="meta.owner_tag",
+                    match=MatchValue(value=owner_tag))])
+                if owner_tag is not None else None
+            ),
             limit=limit,
             with_payload=True,
         )
@@ -1131,7 +1202,11 @@ def _kb_ingest_body(ctx: MCPContext, args: dict) -> dict:
 
     # 5. Resolve the qdrant factory + embedder (the same lazy,
     #    monkeypatchable helpers the 004 kb_schedule_run body uses).
-    qdrant_factory = _resolve_qdrant_factory(merged_cfg)
+    # 026 tenant-store binding: pass the tenant collection resolved by
+    # the gate so that per-tenant ingest lands in kb-<slug>.  The
+    # install tenant carries "" (legacy shared collection).
+    qdrant_factory = _resolve_qdrant_factory(
+        merged_cfg, ctx.tenant_stores[0])
     embedder = _resolve_embedder(merged_cfg)
 
     # 6. run_pipeline hand-off — resolved at call time via the
@@ -1318,7 +1393,10 @@ def _kb_ingest_folder_body(ctx: MCPContext, args: dict) -> dict:
 
     # 5. Resolve the qdrant factory + embedder + Neo4j driver (the
     #    same lazy, monkeypatchable helpers the 004/006 bodies use).
-    qdrant_factory = _resolve_qdrant_factory(merged_cfg)
+    # 026 tenant-store binding: pass the tenant collection so that
+    # per-tenant folder ingest lands in kb-<slug>.
+    qdrant_factory = _resolve_qdrant_factory(
+        merged_cfg, ctx.tenant_stores[0])
     embedder = _resolve_embedder(merged_cfg)
     neo4j_driver = _resolve_neo4j_driver(merged_cfg)
 
@@ -1527,7 +1605,11 @@ def _kb_extraction_heal_body(ctx: MCPContext, args: dict) -> dict:
         _defaults_as_nested(_pipeline_mod_run_defaults()),
         ctx.config or {},
     )
-    qdrant_factory = _resolve_qdrant_factory(merged_cfg)
+    # 026 tenant-store binding: heal is graph-only but the factory
+    # must still target the tenant collection so per-tenant heal
+    # converges the right store.
+    qdrant_factory = _resolve_qdrant_factory(
+        merged_cfg, ctx.tenant_stores[0])
     neo4j_driver = _resolve_neo4j_driver(merged_cfg)
     if neo4j_driver is None:
         # Heal is a graph-only operation: with no Neo4j driver there
@@ -1562,6 +1644,133 @@ def _kb_extraction_heal_body(ctx: MCPContext, args: dict) -> dict:
     }
 
 
+def _research_run_body(ctx: MCPContext, args: dict) -> dict:
+    """Run a deep-research topic (028): web search -> LLM synthesis.
+
+    Mirrors ``_kb_ingest_body``'s order where the shapes match:
+
+    1. Fail-closed guard (``ctx.config is None`` -> ``config_not_loaded``).
+    2. Capability gate FIRST: ``require_capability(ctx.caller_role,
+       "trigger_run", "trigger a run")`` — the body's own gate; refusal
+       -> ``permission_denied`` (no research work on refusal).
+    3. ``topic`` validation: missing / non-string / blank ->
+       ``bad_request`` with ``"topic is required"`` (zero pipeline calls).
+    4. ``merged_cfg`` = schema defaults merged over ``ctx.config``
+       (the ``_deep_merge(_defaults_as_nested(...), cfg)`` equivalent).
+       The research knobs (``research.web_provider`` + the credential
+       knobs) live in the same config tree, so the merged config is what
+       ``run_research`` reads to pick the provider.
+    5. ``run_research(merged_cfg, ctx.db, topic, max_results, ingest)``
+       — resolved at call time via ``_research_mod.run_research`` (the
+       test monkeypatch seam).  The research pipeline persists its own
+       ``research_runs`` row; the body writes NO second row.
+    6. Result mapping (the pipeline returns a dict, not a summary):
+          * ``status == "success"`` ->
+            ``{"ok": True, "run_id", "topic", "provider", "answer",
+            "ingested_point_ids"}``.
+          * ``status == "disabled"`` -> ``{"ok": False,
+            "error": "research_disabled"}`` (the provider knob is set to
+            ``disabled``).
+          * ``status == "failure"`` with a ``provider_unconfigured:``
+            prefix in ``error`` -> ``{"ok": False,
+            "error": "provider_unconfigured"}`` (spec-mandated shape —
+            the selected provider has no resolvable credentials).
+          * other ``status == "failure"`` -> ``{"ok": False,
+            "error": "run_failed"}`` with the raw error in ``message``.
+    """
+    from ..research import pipeline as _research_mod
+
+    # 1. Fail-closed guard.
+    if ctx.config is None:
+        return _fail_closed()
+
+    # 2. Capability gate FIRST (the body's own gate; reader refusal ->
+    #    permission_denied, no research work).
+    try:
+        require_capability(
+            ctx.caller_role, "trigger_run", "trigger a run")
+    except RoleDenied as exc:
+        return {
+            "ok": False,
+            "error": {"code": "permission_denied", "message": str(exc)},
+        }
+
+    # 3. Topic validation (bad_request; zero pipeline calls).
+    topic = args.get("topic")
+    if not isinstance(topic, str) or not topic.strip():
+        return {
+            "ok": False,
+            "error": {"code": "bad_request", "message": "topic is required"},
+        }
+
+    # Clamp max_results to a sane range (the pipeline defaults to 5).
+    try:
+        max_results = int(args.get("max_results", 5))
+    except (TypeError, ValueError):
+        max_results = 5
+    max_results = max(1, min(max_results, 20))
+
+    ingest = bool(args.get("ingest", False))
+
+    # 4. Merged config = schema defaults merged over ctx.config.
+    #    The research knobs live in the same config tree; run_research
+    #    reads them directly from the merged dict.
+    merged_cfg = _deep_merge(
+        _defaults_as_nested(_pipeline_mod_run_defaults()),
+        ctx.config or {},
+    )
+
+    # 5. Run the research pipeline — resolved at call time via the
+    #    module attribute (the test monkeypatch seam).  The pipeline
+    #    persists its own research_runs row on every branch.
+    try:
+        result = _research_mod.run_research(
+            merged_cfg, ctx.db,
+            topic=topic,
+            max_results=max_results,
+            ingest=ingest,
+        )
+    except Exception as exc:
+        # An unexpected exception escaping the pipeline (it normally
+        # catches its own provider/LLM errors) -> run_failed.
+        return {
+            "ok": False,
+            "error": {"code": "run_failed", "message": str(exc)},
+        }
+
+    # 6. Result mapping.
+    status = result.get("status")
+    if status == "success":
+        return {
+            "ok": True,
+            "run_id": result.get("run_id"),
+            "topic": result.get("topic"),
+            "provider": result.get("provider"),
+            "answer": result.get("answer", ""),
+            "ingested_point_ids": result.get("ingested_point_ids", []),
+        }
+    if status == "disabled":
+        return {
+            "ok": False,
+            "error": "research_disabled",
+            "message": result.get("error", ""),
+        }
+    # status == "failure" (or an unexpected status value).
+    error_text = result.get("error") or ""
+    if "provider_unconfigured" in error_text:
+        # Spec-mandated shape: the selected provider has no resolvable
+        # credentials (neither knob nor env-var fallback).
+        return {
+            "ok": False,
+            "error": "provider_unconfigured",
+        }
+    return {
+        "ok": False,
+        "error": "run_failed",
+        "message": error_text,
+    }
+
+
 TOOL_BODIES: dict[str, Callable[..., dict]] = {
 
     "kb_schedule_list": _kb_schedule_list_body,
@@ -1578,6 +1787,8 @@ TOOL_BODIES: dict[str, Callable[..., dict]] = {
     # 016 KB tool bodies
     "kb_ingest_folder": _kb_ingest_folder_body,
     "kb_extraction_heal": _kb_extraction_heal_body,
+    # 028 deep research (web search -> LLM synthesis)
+    "research_run": _research_run_body,
 }
 
 
@@ -1594,7 +1805,7 @@ def dispatch(ctx: MCPContext, tool_name: str, args: dict) -> dict:
         The authenticated caller context (db, caller_email, caller_role,
         agent_kind).
     tool_name:
-        The tool to call (one of the ten in the registry).
+        The tool to call (one of the tools in the registry).
     args:
         The tool's argument dict (as passed by the MCP client).
 
@@ -1639,6 +1850,35 @@ def dispatch(ctx: MCPContext, tool_name: str, args: dict) -> dict:
                     "code": "permission_denied",
                     "message": str(exc),
                 },
+            }
+
+    # --- 1b. Tenant store-resolution gate (025-MCP) -----------------------
+    # 025: the KB tools touch tenant-owned stores (the caller's own Qdrant
+    # collection + Neo4j database), not the config-keyed shared pair.
+    # resolve_caller_stores binds ctx.caller_tenant_id (None → install
+    # tenant 1) to its (qdrant_collection, neo4j_database) pair.  Failure
+    # codes are stable + transport-shaped (never a traceback out of the
+    # body):
+    #   - QdrantUnavailable (ctx.db is None) → qdrant_unavailable (503)
+    #   - UnknownTenant (deleted / no such binding) → tenant_unknown (404)
+    #   - SuspendedTenant → tenant_suspended (403)
+    if tool_name in _TENANT_STORE_TOOLS:
+        try:
+            ctx.tenant_stores = resolve_caller_stores(ctx)
+        except QdrantUnavailable as exc:
+            return {
+                "ok": False,
+                "error": {"code": "qdrant_unavailable", "message": str(exc)},
+            }
+        except UnknownTenant as exc:
+            return {
+                "ok": False,
+                "error": {"code": "tenant_unknown", "message": str(exc)},
+            }
+        except SuspendedTenant as exc:
+            return {
+                "ok": False,
+                "error": {"code": "tenant_suspended", "message": str(exc)},
             }
 
     # --- 2. Owner-scope (R5) for schedule-targeting tools -----------------

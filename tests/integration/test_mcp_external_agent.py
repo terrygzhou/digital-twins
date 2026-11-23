@@ -194,7 +194,7 @@ def ctx_alice(db, alice, qdrant, monkeypatch):
     monkeypatch.setattr(disp_mod, "_embed_query", lambda c, t: [[0.1] * 384])
     monkeypatch.setattr(disp_mod, "_resolve_mcp_run_config", lambda db_: cfg)
     monkeypatch.setattr(disp_mod, "_resolve_qdrant_factory",
-                        lambda c: (lambda: qdrant))
+                        lambda c, collection="": (lambda: qdrant))
     monkeypatch.setattr(disp_mod, "_resolve_embedder", lambda c: _mock_embedder)
     monkeypatch.setattr(disp_mod, "run_pipeline", _mock_run_pipeline)
     return MCPContext(
@@ -214,7 +214,7 @@ def ctx_bob(db, bob, qdrant, monkeypatch):
     monkeypatch.setattr(disp_mod, "_embed_query", lambda c, t: [[0.1] * 384])
     monkeypatch.setattr(disp_mod, "_resolve_mcp_run_config", lambda db_: cfg)
     monkeypatch.setattr(disp_mod, "_resolve_qdrant_factory",
-                        lambda c: (lambda: qdrant))
+                        lambda c, collection="": (lambda: qdrant))
     monkeypatch.setattr(disp_mod, "_resolve_embedder", lambda c: _mock_embedder)
     monkeypatch.setattr(disp_mod, "run_pipeline", _mock_run_pipeline)
     return MCPContext(
@@ -234,7 +234,7 @@ def ctx_carol(db, carol, qdrant, monkeypatch):
     monkeypatch.setattr(disp_mod, "_embed_query", lambda c, t: [[0.1] * 384])
     monkeypatch.setattr(disp_mod, "_resolve_mcp_run_config", lambda db_: cfg)
     monkeypatch.setattr(disp_mod, "_resolve_qdrant_factory",
-                        lambda c: (lambda: qdrant))
+                        lambda c, collection="": (lambda: qdrant))
     monkeypatch.setattr(disp_mod, "_resolve_embedder", lambda c: _mock_embedder)
     monkeypatch.setattr(disp_mod, "run_pipeline", _mock_run_pipeline)
     return MCPContext(

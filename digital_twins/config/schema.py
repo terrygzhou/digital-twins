@@ -51,6 +51,13 @@ DEFAULTS: dict = {
     "chunking.overlap": 100,
     # scheduler
     "scheduler.status_port": 8765,
+    # deep-research (026 — web research + KB ingestion)
+    "research.web_provider": "disabled",
+    "research.tavily_api_key": None,
+    "research.serpapi_key": None,
+    "research.searxng_url": None,
+    "research.max_results": 5,
+    "research.ingest": False,
 }
 
 # string knobs that accept empty values (endpoints are placeholders until init)
@@ -60,6 +67,7 @@ _ALLOW_EMPTY: frozenset = frozenset({
     "llm.endpoint", "llm.model", "llm.api_key",
     "extraction.prompt_version",
     "embedding.endpoint", "embedding.api_key",
+    "research.tavily_api_key", "research.serpapi_key", "research.searxng_url",
 })
 
 # Knobs with an int type that aren't in the legacy DEFAULTS registry
@@ -70,6 +78,7 @@ _INT_KNOBS: frozenset = frozenset({
     "scheduler.run_hour", "scheduler.run_minute", "scheduler.run_minute_jitter_s",
     "extraction.concurrency", "pipeline.sub_batch_size",
     "insights.gap_degree",
+    "research.max_results",
 })
 
 EMBEDDING_DEVICES: tuple = ("auto", "cpu", "cuda")
@@ -77,6 +86,7 @@ EMBEDDING_DEVICES: tuple = ("auto", "cpu", "cuda")
 # built-in source names (contract: Sources section)
 BUILTIN_SOURCES: tuple = (
     "hermes", "pi", "dsh", "paperclip", "yahoo", "gmail", "fs",
+    "codex", "opencode", "multica", "gemini",
 )
 
 # per-source defaults applied to every built-in source on a fresh install
@@ -165,6 +175,7 @@ def _declared_type(path: str):
 # is the value itself (0 is allowed).
 _MIN_VALUE: dict = {
     "scheduler.status_port": 0,
+    "research.max_results": 1,
 }
 
 
@@ -277,7 +288,7 @@ def validate(cfg: dict) -> dict:
         "state_dir", "config_dir", "qdrant", "neo4j", "llm",
         "extraction", "pipeline", "insights",
         "embedding", "chunking", "scheduler", "sources",
-        "mcp", "web",
+        "mcp", "web", "research",
     }
     out = {}
     for key, value in cfg.items():

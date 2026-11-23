@@ -230,6 +230,22 @@ Web `/api/graph-insights` endpoint work on demand independently of this knob.
 | insights.surprise_threshold | str | 0.7 | KB_INSIGHTS__SURPRISE_THRESHOLD | REL edges whose deterministic surprise score reaches this value get the `:Surprising` label. |
 | insights.gap_degree | int | 2 | KB_INSIGHTS__GAP_DEGREE | Entities whose REL degree falls below this value get the `:Gap` label. |
 
+## Deep Research
+
+Web research + KB ingestion (026). When `web_provider` is set to a non-disabled
+value, the research pipeline queries that backend for a topic, synthesises the
+results via LLM, and (when `ingest` is true) persists the top results into the
+KB Qdrant collection.
+
+| knob | type | default | env var | notes |
+|---|---|---|---|---|
+| research.web_provider | str | disabled | KB_RESEARCH__WEB_PROVIDER | Web search backend: `tavily`, `serpapi`, `searxng`, or `disabled` (off). |
+| research.tavily_api_key | str | ~ | KB_RESEARCH__TAVILY_API_KEY | Tavily API key (required when `web_provider=tavily`). |
+| research.serpapi_key | str | ~ | KB_RESEARCH__SERPAPI_KEY | SerpAPI key (required when `web_provider=serpapi`). |
+| research.searxng_url | str | ~ | KB_RESEARCH__SEARXNG_URL | SearXNG base URL (required when `web_provider=searxng`). |
+| research.max_results | int | 5 | KB_RESEARCH__MAX_RESULTS | Maximum number of web search results to retrieve (min 1). |
+| research.ingest | bool | false | KB_RESEARCH__INGEST | When true, persist top research results into the KB Qdrant collection. |
+
 ## Scheduler
 
 | knob | type | default | env var | notes |
@@ -295,6 +311,18 @@ run and `timeout_s` bounds a single source's run.
 | sources.fs.extra.dir | str |  | KB_SOURCES__FS__EXTRA__DIR | Root directory the fs source walks (prerequisite for enabling the fs source). |
 | sources.fs.extra.filter_enabled | bool | true | KB_SOURCES__FS__EXTRA__FILTER_ENABLED | Ingestion-scope filter: keep document/text types at any size; keep other files only below max_bytes. |
 | sources.fs.extra.max_bytes | int | 10000000 | KB_SOURCES__FS__EXTRA__MAX_BYTES | Per-file byte cap for the fs source ingestion filter (default 10 MB). |
+| sources.codex.enabled | bool | false | KB_SOURCES__CODEX__ENABLED | Enable the Codex source. |
+| sources.codex.max_items | int | 200 | KB_SOURCES__CODEX__MAX_ITEMS | Per-run item cap for Codex. |
+| sources.codex.timeout_s | int | 1500 | KB_SOURCES__CODEX__TIMEOUT_S | Per-run timeout (seconds) for Codex. |
+| sources.opencode.enabled | bool | false | KB_SOURCES__OPENCODE__ENABLED | Enable the OpenCode source. |
+| sources.opencode.max_items | int | 200 | KB_SOURCES__OPENCODE__MAX_ITEMS | Per-run item cap for OpenCode. |
+| sources.opencode.timeout_s | int | 1500 | KB_SOURCES__OPENCODE__TIMEOUT_S | Per-run timeout (seconds) for OpenCode. |
+| sources.multica.enabled | bool | false | KB_SOURCES__MULTICA__ENABLED | Enable the Multica source. |
+| sources.multica.max_items | int | 200 | KB_SOURCES__MULTICA__MAX_ITEMS | Per-run item cap for Multica. |
+| sources.multica.timeout_s | int | 1500 | KB_SOURCES__MULTICA__TIMEOUT_S | Per-run timeout (seconds) for Multica. |
+| sources.gemini.enabled | bool | false | KB_SOURCES__GEMINI__ENABLED | Enable the Gemini source. |
+| sources.gemini.max_items | int | 200 | KB_SOURCES__GEMINI__MAX_ITEMS | Per-run item cap for Gemini. |
+| sources.gemini.timeout_s | int | 1500 | KB_SOURCES__GEMINI__TIMEOUT_S | Per-run timeout (seconds) for Gemini. |
 | sources.yahoo.credential | str | ~ | YMAIL_APP_PASSWORD | Env var holding the Yahoo app-password credential (required when enabled). |
 | sources.yahoo.email | str | ~ | YMAIL_EMAIL | Env var holding the Yahoo account address. |
 | sources.gmail.credential | str | ~ | GMAIL_APP_PASSWORD | Env var holding the Gmail app-password credential (required when enabled). |

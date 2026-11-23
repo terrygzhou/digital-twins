@@ -5,7 +5,10 @@ sources when ``source`` is omitted / ``"all"``).  The body mirrors
 006's ``_handle_ingest_run`` order:
 
   fail-closed → capability gate → source validation → run_pipeline
-  hand-off (positional ``(merged_cfg, db, qdrant_factory, embedder)``,
+  hand-off (positional ``(merged_cfg, db, qdrant_factory, embedder,
+  neo4j_driver)`` — S4 alignment, 5th positional is the Neo4j driver
+  (None when unconfigured → Qdrant-only), qdrant factory bound to the
+  caller's tenant store (026);
   kwarg ``source_names`` / ``trigger="mcp"`` /
   ``scheduled_by=caller`` / ``owner=caller`` — NO ``agent_kind``
   kwarg; ``agent_kind`` is stamped post-call via

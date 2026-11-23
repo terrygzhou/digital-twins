@@ -23,6 +23,7 @@ GROUP_WEB = "Web"
 GROUP_EXTRACTION = "Extraction"
 GROUP_PIPELINE = "Pipeline"
 GROUP_INSIGHTS = "Insights"
+GROUP_RESEARCH = "Deep Research"
 
 # --- registry ------------------------------------------------------------------
 #
@@ -306,6 +307,52 @@ KNOBS: dict[str, dict] = {
         "group": GROUP_INSIGHTS,
         "doc": "Entities whose REL degree falls below this value get "
                "the :Gap label.",
+    },
+
+    # --- Deep Research (026 — web research + KB ingestion) ---
+    "research.web_provider": {
+        "type": "str",
+        "default": "disabled",
+        "env": "KB_RESEARCH__WEB_PROVIDER",
+        "group": GROUP_RESEARCH,
+        "doc": "Web search backend: 'tavily', 'serpapi', 'searxng', or "
+                "'disabled' (off).",
+    },
+    "research.tavily_api_key": {
+        "type": "str",
+        "default": None,
+        "env": "KB_RESEARCH__TAVILY_API_KEY",
+        "group": GROUP_RESEARCH,
+        "doc": "Tavily API key (required when web_provider=tavily).",
+    },
+    "research.serpapi_key": {
+        "type": "str",
+        "default": None,
+        "env": "KB_RESEARCH__SERPAPI_KEY",
+        "group": GROUP_RESEARCH,
+        "doc": "SerpAPI key (required when web_provider=serpapi).",
+    },
+    "research.searxng_url": {
+        "type": "str",
+        "default": None,
+        "env": "KB_RESEARCH__SEARXNG_URL",
+        "group": GROUP_RESEARCH,
+        "doc": "SearXNG base URL (required when web_provider=searxng).",
+    },
+    "research.max_results": {
+        "type": "int",
+        "default": 5,
+        "env": "KB_RESEARCH__MAX_RESULTS",
+        "group": GROUP_RESEARCH,
+        "doc": "Maximum number of web search results to retrieve (min 1).",
+    },
+    "research.ingest": {
+        "type": "bool",
+        "default": False,
+        "env": "KB_RESEARCH__INGEST",
+        "group": GROUP_RESEARCH,
+        "doc": "When true, persist top research results into the KB "
+                "Qdrant collection.",
     },
 
     # --- Pipeline (ingest commit granularity) ---

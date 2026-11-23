@@ -62,6 +62,7 @@ import re
 import sqlite3
 import threading
 import time
+import types
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -87,6 +88,12 @@ from digital_twins.health import qdrant_collection
 from digital_twins.ingest import pipeline as _pipeline_mod
 from digital_twins import sources as _sources_mod
 from digital_twins import tenant_service as _ts
+from digital_twins.tenant_service import (
+    QdrantUnavailable,
+    SuspendedTenant,
+    UnknownTenant,
+    resolve_caller_stores,
+)
 
 
 # The static-asset root: ``digital_twins/web/static/`` (C-2/R4).  The actual
@@ -289,7 +296,7 @@ class _WebAppHandler(BaseHTTPRequestHandler):
             self._handle_kb_points(query, caller_email)
             return
         if path == "/api/kb/search" and method == "POST":
-            self._handle_kb_search(caller_email)
+            self._handle_kb_search(query, caller_email)
             return
         if path == "/api/ingest/run" and method == "POST":
             self._handle_ingest_run(caller_email)
@@ -717,26 +724,38 @@ class _WebAppHandler(BaseHTTPRequestHandler):
             "sample": sample,
         })
 
-    def _handle_kb_search(self, caller_email: str) -> None:
+    def _handle_kb_search(self, query: str, caller_email: str) -> None:
         """POST /api/kb/search → ``{results: [{score, source_url, text,
         source, chunk_index}]}`` (top-N, descending score, owner-scoped).
 
         Body: ``{"query": "<text>", "limit"?: int}`` (default limit 5, cap
         100).  Blank/missing query → 400 with the exact contract error.
+        ?tenant=<int> (spec 025 T3 / C-1: the tenant binding travels in
+        the query string, never the body) → admin callers override their
+        tenant; non-admin callers are scoped to their account's own
+        tenant (the ``?tenant`` parameter is ignored for them).
 
         Pipeline:
+          0. Resolve the caller's tenant id (non-admin → the account's
+             ``accounts.tenant_id``; admin → the ``?tenant`` override,
+             int-parsed, 400 on non-int, falling back to the account's
+             own tenant) and bind it via the shared T1 helper
+             ``resolve_caller_stores`` (the same helper the MCP path
+             uses).  ``UnknownTenant`` → 404 ``unknown_tenant``;
+             ``SuspendedTenant`` → 403 ``tenant_suspended``;
+             ``QdrantUnavailable`` → 503 ``qdrant_unavailable``.
           1. Resolve the Qdrant client (unavailable → 503 qdrant hint).
           2. Embed the query via the config-pinned model (pooled, loads
              once per server; embedding failure → 503 embedding hint,
              distinct from the qdrant hint).
-          3. Vector search on ``personal_kb`` with the caller's
+          3. Vector search on the resolved collection with the caller's
              ``owner_tag`` filter (transport failure → 503 qdrant hint).
           4. Normalise result shape (QueryResponse → ``.points``; bare
              list pass-through) and return.
         """
         body = self._read_json_body()
-        query = body.get("query") if isinstance(body, dict) else None
-        if not isinstance(query, str) or not query.strip():
+        search_query = body.get("query") if isinstance(body, dict) else None
+        if not isinstance(search_query, str) or not search_query.strip():
             self._send_json(400, {"error": "query must be a non-empty string"})
             return
         try:
@@ -745,15 +764,60 @@ class _WebAppHandler(BaseHTTPRequestHandler):
             limit = 5
         limit = max(1, min(limit, 100))
         owner_tag = owner_tag_for(caller_email)
-        # 1. Resolve the Qdrant client (fail-closed: unconfigured/transport → 503).
+        # 0. Resolve the caller's tenant binding (spec 025 T3 / C-1).  The
+        #    binding travels in the query string (``?tenant=<int>``), never
+        #    the request body.  Non-admin callers are scoped to their
+        #    account's tenant (``accounts.tenant_id``); an admin may
+        #    override via ``?tenant=N`` (int-parse, 400 on non-int) and
+        #    falls back to the account's own tenant when the parameter is
+        #    absent.  The T1 shared helper ``resolve_caller_stores`` binds
+        #    the resolved id to its ``(qdrant_collection, neo4j_database)``
+        #    pair — the same single helper the MCP transport uses.
+        with self.server._db_lock:
+            acct_row = self.server.db.execute(
+                "SELECT tenant_id FROM accounts WHERE email=?",
+                (caller_email,)).fetchone()
+            acct_tenant_id = acct_row[0] if acct_row else None
+            role = _accounts_mod.get_role(self.server.db, caller_email)
+        is_admin = role == "admin"
+        params = urllib.parse.parse_qs(query)
+        raw_tenant = (params.get("tenant") or [None])[0]
+        if is_admin and raw_tenant is not None:
+            try:
+                tenant_id = int(raw_tenant)
+            except (TypeError, ValueError):
+                self._send_json(400, {"error": "tenant must be an integer"})
+                return
+        else:
+            # Non-admin (or admin without ?tenant): the account's own
+            # tenant.  A missing account row (should not happen past the
+            # bearer gate) falls back to the install tenant (id 1).
+            tenant_id = acct_tenant_id if acct_tenant_id is not None else 1
         try:
-            client = self._qdrant_client()
-        except QdrantUnavailable:
-            self._send_json(503, {"error": self._QDRANT_UNAVAILABLE})
+            resolved = resolve_caller_stores(
+                types.SimpleNamespace(
+                    db=self.server.db, caller_tenant_id=tenant_id))
+        except UnknownTenant:
+            self._send_json(404, {"error": "unknown_tenant"})
             return
+        except SuspendedTenant:
+            self._send_json(403, {"error": "tenant_suspended"})
+            return
+        except QdrantUnavailable:
+            self._send_json(503, {"error": "qdrant_unavailable"})
+            return
+        tenant_collection, _neo4j_db = resolved
+        # 1. Resolve the Qdrant client.  The existing ``_qdrant_client`` is
+        #    the single client source (config-pinned URL); only the
+        #    collection name comes from the resolved tenant pair, with the
+        #    empty-string sentinel falling back to the install collection
+        #    (Qdrant rejects empty names).
+        try:
+            qdrant_client_for_search = self._qdrant_client()
         except Exception:
             self._send_json(503, {"error": self._QDRANT_UNAVAILABLE})
             return
+        coll = tenant_collection or qdrant_collection(self.server.config)
         # 2. Embed the query via the pooled embedder (model loads once per
         #    server).  Any embedding failure → clean 503 with the
         #    embedding-specific hint (distinct from the qdrant hint);
@@ -762,7 +826,7 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         #    remediation.
         use_endpoint = bool(_cfg_get(self.server.config, "embedding.endpoint"))
         try:
-            vectors = self._pooled_embedder()([query])
+            vectors = self._pooled_embedder()([search_query])
             if hasattr(vectors, "tolist"):
                 vectors = vectors.tolist()
             if not vectors:
@@ -773,12 +837,12 @@ class _WebAppHandler(BaseHTTPRequestHandler):
                     else self._EMBEDDING_UNAVAILABLE)
             self._send_json(503, {"error": hint})
             return
-        # 3. Vector search (owner-scoped).
+        # 3. Vector search (owner-scoped) on the resolved collection.
         try:
             from qdrant_client.models import (
                 FieldCondition, Filter, MatchValue)
-            results = client.query_points(
-                qdrant_collection(self.server.config),
+            results = qdrant_client_for_search.query_points(
+                coll,
                 query=query_vector,
                 query_filter=Filter(must=[FieldCondition(
                     key="meta.owner_tag", match=MatchValue(value=owner_tag))]),
