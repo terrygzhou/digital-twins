@@ -305,7 +305,7 @@ class _WebAppHandler(BaseHTTPRequestHandler):
             self._handle_audit_recent(query, caller_email)
             return
         if path == "/api/kb/chat" and method == "POST":
-            self._handle_chat(caller_email)
+            self._handle_chat(caller_email, query)
             return
         if path == "/api/config/services" and method == "GET":
             self._handle_config_services_get(caller_email)
@@ -1151,7 +1151,7 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         "set llm.endpoint / llm.model to enable chat "
         "(006 ships the surface only; R8)")
 
-    def _handle_chat(self, caller_email: str) -> None:
+    def _handle_chat(self, caller_email: str, query_string: str = "") -> None:
         """POST /api/kb/chat → the chat **surface** (C-1/R8).
 
         006 ships the surface only — the auth/scoping/validation/error-shape
@@ -1187,32 +1187,137 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         # from the verified session) so a follow-up slice can scope
         # generation without re-plumbing; 006 does not use it.
         owner_tag = owner_tag_for(caller_email)
-        del owner_tag  # pinned for the follow-up slice; unused in 006
 
-        # The 501 surface decision: read ``llm.endpoint`` / ``llm.model``
-        # from the config layer (the only knob access the handler
-        # performs).  In 006 the answer is the same 501 either way —
-        # generation is a follow-up slice (R8) — but the knobs are read so
-        # the surface is decision-ready: when a follow-up slice lands, it
-        # branches on exactly this state.  Nothing LLM-shaped is
-        # constructed or called.
+        # Read the LLM knobs.  When unset → the 501 surface (006/007
+        # contract, unchanged): no LLM call, no embedding call, no Qdrant
+        # call, no network call.
         endpoint = _cfg_get(self.server.config, "llm.endpoint")
         model = _cfg_get(self.server.config, "llm.model")
         if not endpoint or not model:
-            # No LLM endpoint configured: the clean 501 (mirrors 004's
-            # BR-10 not_implemented stub) with the remediation hint.
             self._send_json(501, {
                 "code": "not_implemented",
                 "remediation": self._CHAT_NOT_IMPLEMENTED_REMEDIATION,
             })
             return
-        # Endpoint configured but generation is still a follow-up slice in
-        # 006: the same surface 501 (the remediation hint still names the
-        # knobs — the operator's next step in 006 is to check them).
-        self._send_json(501, {
-            "code": "not_implemented",
-            "remediation": self._CHAT_NOT_IMPLEMENTED_REMEDIATION,
-        })
+
+        # Phase 1 (EYWA-76): both knobs set → ground via SGLang.  Resolve the
+        # caller's tenant (the same ?tenant=N / account-tenant logic the
+        # search handler uses) so the context is scoped to the caller's
+        # tenant collection.
+        import types as _types
+        with self.server._db_lock:
+            acct_row = self.server.db.execute(
+                "SELECT tenant_id FROM accounts WHERE email=?",
+                (caller_email,)).fetchone()
+            acct_tenant_id = acct_row[0] if acct_row else None
+            role = _accounts_mod.get_role(self.server.db, caller_email)
+        is_admin = role == "admin"
+        params = urllib.parse.parse_qs(query_string) if isinstance(query_string, str) else {}
+        raw_tenant = (params.get("tenant") or [None])[0]
+        if is_admin and raw_tenant is not None:
+            try:
+                tenant_id = int(raw_tenant)
+            except (TypeError, ValueError):
+                self._send_json(400, {"error": "tenant must be an integer"})
+                return
+        else:
+            tenant_id = acct_tenant_id if acct_tenant_id is not None else 1
+        try:
+            from ..tenant_service import (
+                resolve_caller_stores, UnknownTenant, SuspendedTenant,
+                QdrantUnavailable)
+            resolved = resolve_caller_stores(
+                _types.SimpleNamespace(
+                    db=self.server.db, caller_tenant_id=tenant_id))
+        except UnknownTenant:
+            self._send_json(404, {"error": "unknown_tenant"})
+            return
+        except SuspendedTenant:
+            self._send_json(403, {"error": "tenant_suspended"})
+            return
+        except QdrantUnavailable:
+            self._send_json(503, {"error": "qdrant_unavailable"})
+            return
+        tenant_collection, _neo4j_db = resolved
+
+        # Resolve the Qdrant client + embed the query (same patterns as
+        # _handle_kb_search).
+        try:
+            qdrant_client_for_search = self._qdrant_client()
+        except Exception:
+            self._send_json(503, {"error": self._QDRANT_UNAVAILABLE})
+            return
+        coll = tenant_collection or qdrant_collection(self.server.config)
+        use_endpoint = bool(_cfg_get(self.server.config, "embedding.endpoint"))
+        try:
+            vectors = self._pooled_embedder()([query])
+            if hasattr(vectors, "tolist"):
+                vectors = vectors.tolist()
+            if not vectors:
+                raise ValueError("no embedding produced for the query")
+            query_vector = vectors[0]
+        except Exception:
+            hint = (self._ENDPOINT_EMBEDDING_UNAVAILABLE if use_endpoint
+                    else self._EMBEDDING_UNAVAILABLE)
+            self._send_json(503, {"error": hint})
+            return
+
+        # Retrieve context (top-5, owner-scoped).
+        try:
+            from qdrant_client.models import (
+                FieldCondition, Filter, MatchValue)
+            results = qdrant_client_for_search.query_points(
+                coll,
+                query=query_vector,
+                query_filter=Filter(must=[FieldCondition(
+                    key="meta.owner_tag", match=MatchValue(value=owner_tag))]),
+                limit=5,
+                with_payload=True,
+            )
+        except Exception:
+            self._send_json(503, {"error": self._QDRANT_UNAVAILABLE})
+            return
+        points = results.points if hasattr(results, "points") else results
+        sources = []
+        context_lines = []
+        for r in points:
+            payload = r.payload or {}
+            text = payload.get("text") or payload.get("full_content") or ""
+            if not text:
+                continue
+            sources.append({
+                "score": r.score,
+                "source_url": payload.get("source_url"),
+                "source": payload.get("source"),
+                "text": text,
+            })
+            context_lines.append(f"[{len(context_lines) + 1}] {text}")
+        if not context_lines:
+            context_lines = ["(no relevant context found)"]
+
+        prompt = (
+            "You are a knowledge assistant. Answer the user's question using "
+            "ONLY the context below. If the context does not contain the answer, "
+            "say so explicitly. Do not invent facts.\n\n"
+            "Context:\n" + "\n\n".join(context_lines) +
+            "\n\nQuestion: " + query
+        )
+
+        try:
+            from ..ingest.llm import build_llm_client
+            llm = build_llm_client(self.server.config)
+            answer = llm.complete(prompt)
+        except Exception as exc:
+            self._send_json(503, {
+                "error": "llm_unavailable",
+                "remediation": (
+                    "check llm.endpoint / llm.model / llm.api_key "
+                    f"({type(exc).__name__})"
+                ),
+            })
+            return
+
+        self._send_json(200, {"ok": True, "answer": answer, "sources": sources})
 
     # --- /api/config/services handlers (008/US2, T023+T024) -------------------
     #

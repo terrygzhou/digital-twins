@@ -966,8 +966,48 @@ def _kb_search_body(ctx: MCPContext, args: dict) -> dict:
     ]
     rows = sorted(payload_rows,
                   key=lambda row: row["score"] or 0.0, reverse=True)
+    # 026/Phase-1 hybrid retrieval: BM25 + vector fusion (RRF) + entity/graph
+    # hop.  The vector arm is the primary signal; BM25 over the candidate
+    # pool (vector hits + graph-expanded siblings) adds the lexical arm;
+    # RRF fuses the two ranks.  Rows keep their original ``score`` (the
+    # vector score) and gain ``rrf_score`` + ``via``; the list is sorted by
+    # ``rrf_score`` descending.  The ``expand`` opt-in attaches sibling
+    # ``related`` lists (unchanged) and is also folded into the candidate
+    # pool so BM25 can score graph-related content the vector arm missed.
+    from ..retrieval import hybrid_search
+
+    graph_siblings = None
     if args.get("expand"):
         rows = _attach_graph_expansion(ctx, rows)
+        # Fold the graph-expanded siblings into the candidate pool so the
+        # BM25 arm can score them; they carry no vector rank.
+        graph_siblings = []
+        for row in rows:
+            for sib in (row.get("related") or []):
+                if isinstance(sib, dict) and sib.get("item_id"):
+                    graph_siblings.append({
+                        "id": sib.get("item_id"),
+                        "item_id": sib.get("item_id"),
+                        "score": 0.0,
+                        "text": sib.get("content_hash") or "",
+                        "source_url": None,
+                        "source": None,
+                        "chunk_index": None,
+                        "full_content": None,
+                        "content_snippet": None,
+                        "images": [],
+                    })
+        # De-duplicate siblings by id.
+        seen = set()
+        deduped = []
+        for sib in graph_siblings:
+            if sib["id"] in seen:
+                continue
+            seen.add(sib["id"])
+            deduped.append(sib)
+        graph_siblings = deduped
+
+    rows = hybrid_search(rows, query, graph_siblings=graph_siblings)
     return {"ok": True, "results": rows, "count": len(rows)}
 
 
@@ -1005,31 +1045,28 @@ def _attach_graph_expansion(ctx, rows: list) -> list:
 
 
 def _kb_chat_body(ctx: MCPContext, args: dict) -> dict:
-    """007-R2: kb_chat — "surface only" in 007.
+    """007-R2 + Phase 1 (EYWA-76): kb_chat — grounding via SGLang.
 
-    Mirrors 006's two-branch ``_handle_chat``: the body reads
-    ``llm.endpoint`` / ``llm.model`` (the only knob access — makes the
-    body decision-ready for the follow-up slice that fills generation)
-    and returns the 501-surface result in BOTH branches, whether the
-    knobs are set or unset.
+    Steps:
+      1. Fail-closed guard (``ctx.config is None`` → ``config_not_loaded``).
+      2. Validate ``query`` (blank/missing/non-str → ``bad_request``).
+      3. Read ``llm.endpoint`` / ``llm.model``.  If either is unset → the
+         501 surface (unchanged from 007): no LLM call, no Qdrant call,
+         no embedding call, no network call.
+      4. Resolve the caller's tenant stores (the 026 gate already set
+         ``ctx.tenant_stores``; the body reads ``ctx.tenant_stores[0]``
+         with the empty-string fallback to the install collection).
+      5. Retrieve context: vector search on the tenant collection (top-5,
+         owner-scoped) — the same path as ``_kb_search_body``.
+      6. Build a grounding prompt (system + context + query) and call the
+         SGLang OpenAI-compatible ``/chat/completions`` endpoint via
+         ``build_llm_client``.
+      7. Return ``{"ok": True, "answer": ..., "sources": [...]}``.
 
-    Steps (007 plan "kb_chat body"):
-
-    1. ``ctx.config is None`` → ``config_not_loaded`` (006
-       ``_fail_closed`` guard; no other work).
-    2. ``query`` missing / blank / non-string → ``bad_request``
-       ``"query must be a non-empty string"`` — BEFORE any config read
-       (the 006 message verbatim; the body short-circuits on the query
-       check so no llm.* knob is touched).
-    3. Read ``get(cfg, "llm.endpoint")`` + ``get(cfg, "llm.model")``
-       (the only knob access; the read is what makes the body
-       decision-ready — a follow-up slice can branch on whether the
-       knobs are set to decide whether to call the LLM).
-    4. Return the 501-surface result in BOTH branches (007-R2):
-       ``{"ok": False, "error": {"code": "not_implemented",
-       "remediation": "set llm.endpoint / llm.model to enable chat
-       (007 ships the surface only; follow-up slice fills generation)"}}``.
-       No LLM call, no embedding, no Qdrant, no network.
+    Error mapping:
+      - Qdrant unavailable → ``qdrant_unavailable`` (503)
+      - Embedding unavailable → ``embedding_unavailable`` (503)
+      - LLM endpoint error → ``llm_unavailable`` (503)
     """
     if ctx.config is None:
         return _fail_closed()
@@ -1044,26 +1081,149 @@ def _kb_chat_body(ctx: MCPContext, args: dict) -> dict:
             },
         }
 
-    # The only knob access — makes the body decision-ready for the
-    # follow-up slice that fills generation (007-R2).  007 ships the
-    # surface only: the read happens, the LLM call does not.
-    _ = _cfg_get(ctx.config, "llm.endpoint")
-    _ = _cfg_get(ctx.config, "llm.model")
+    endpoint = _cfg_get(ctx.config, "llm.endpoint")
+    model = _cfg_get(ctx.config, "llm.model")
+    if not endpoint or not model:
+        # Unset — the 007 501 surface (no LLM call, no Qdrant call).
+        return {
+            "ok": False,
+            "error": {
+                "code": "not_implemented",
+                "remediation": (
+                    "set llm.endpoint / llm.model to enable chat "
+                    "(007 ships the surface only; follow-up slice fills "
+                    "generation)"
+                ),
+            },
+        }
 
-    # Both branches return the same 501-surface result — mirroring
-    # 006's two-branch handler (set → would-call-LLM branch; unset →
-    # not-implemented branch; in 007 both return the surface result).
-    return {
-        "ok": False,
-        "error": {
-            "code": "not_implemented",
-            "remediation": (
-                "set llm.endpoint / llm.model to enable chat "
-                "(007 ships the surface only; follow-up slice fills "
-                "generation)"
+    # Resolve the caller's tenant collection (026 gate set ctx.tenant_stores).
+    coll = (ctx.tenant_stores[0] if ctx.tenant_stores else None) or qdrant_collection(ctx.config)
+
+    # Owner scoping (same as _kb_search_body): service principals (email None)
+    # get no owner filter; personal callers get the owner_tag filter.
+    owner_tag = (
+        None if ctx.caller_email is None
+        else owner_tag_for(ctx.caller_email)
+    )
+
+    # Resolve the Qdrant client.
+    try:
+        client = _resolve_qdrant_client(ctx.config)
+    except Exception:
+        return {
+            "ok": False,
+            "error": {
+                "code": "qdrant_unavailable",
+                "remediation": _QDRANT_UNAVAILABLE_REMEDIATION,
+            },
+        }
+
+    # Embed the query.
+    try:
+        embedding = _embed_query(ctx.config, query)
+        if hasattr(embedding, "tolist"):
+            vectors = embedding.tolist()
+        else:
+            vectors = list(embedding)
+        if not vectors:
+            raise EmbeddingUnavailable("no embedding produced for the query")
+        if isinstance(vectors[0], (int, float)):
+            query_vector = vectors
+        else:
+            query_vector = vectors[0]
+    except EmbeddingUnavailable:
+        return {
+            "ok": False,
+            "error": {
+                "code": "embedding_unavailable",
+                "remediation": (
+                    "check embedding.model / embedding.device point at a "
+                    "loadable model (embedding.model failed to load)"
+                ),
+            },
+        }
+    except Exception:
+        return {
+            "ok": False,
+            "error": {
+                "code": "embedding_unavailable",
+                "remediation": (
+                    "check embedding.model / embedding.device point at a "
+                    "loadable model (embedding.model failed to load)"
+                ),
+            },
+        }
+
+    # Retrieve context (top-5, owner-scoped).
+    try:
+        from qdrant_client.models import FieldCondition, Filter, MatchValue
+        results = client.query_points(
+            coll,
+            query=query_vector,
+            query_filter=(
+                Filter(must=[FieldCondition(
+                    key="meta.owner_tag",
+                    match=MatchValue(value=owner_tag))])
+                if owner_tag is not None else None
             ),
-        },
-    }
+            limit=5,
+            with_payload=True,
+        )
+    except Exception:
+        return {
+            "ok": False,
+            "error": {
+                "code": "qdrant_unavailable",
+                "remediation": _QDRANT_UNAVAILABLE_REMEDIATION,
+            },
+        }
+
+    points = results.points if hasattr(results, "points") else results
+    sources = []
+    context_lines = []
+    for r in points:
+        payload = r.payload or {}
+        text = payload.get("text") or payload.get("full_content") or ""
+        if not text:
+            continue
+        sources.append({
+            "score": r.score,
+            "source_url": payload.get("source_url"),
+            "source": payload.get("source"),
+            "text": text,
+        })
+        context_lines.append(f"[{len(context_lines) + 1}] {text}")
+
+    if not context_lines:
+        context_lines = ["(no relevant context found)"]
+
+    prompt = (
+        "You are a knowledge assistant. Answer the user's question using "
+        "ONLY the context below. If the context does not contain the answer, "
+        "say so explicitly. Do not invent facts.\n\n"
+        "Context:\n" + "\n\n".join(context_lines) +
+        "\n\nQuestion: " + query
+    )
+
+    # Call the SGLang endpoint.
+    try:
+        from ..ingest.llm import build_llm_client, LLMClientError
+        llm = build_llm_client(ctx.config)
+        answer = llm.complete(prompt)
+    except Exception as exc:
+        return {
+            "ok": False,
+            "error": {
+                "code": "llm_unavailable",
+                "remediation": (
+                    "check llm.endpoint / llm.model / llm.api_key "
+                    f"({type(exc).__name__})"
+                ),
+            },
+        }
+
+    return {"ok": True, "answer": answer, "sources": sources}
 
 
 def _kb_ingest_body(ctx: MCPContext, args: dict) -> dict:
