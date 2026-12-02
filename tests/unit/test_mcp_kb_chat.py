@@ -66,14 +66,13 @@ def _ctx(db, config, email="alice@example.com", role="reader",
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("llm_cfg", [
-    {},  # unset
-    {"llm": {"endpoint": "http://llm:8080", "model": "some-model"}},
-    {"llm": {"endpoint": "http://llm:8080"}},
-    {"llm": {"model": "some-model"}},
+    {},  # both unset
+    {"llm": {"endpoint": "http://llm:8080"}},  # model unset
+    {"llm": {"model": "some-model"}},  # endpoint unset
 ])
-def test_kb_chat_surface_result_both_branches(db, llm_cfg):
-    """007-R2: the body returns the 501-surface in BOTH branches —
-    whether llm.endpoint / llm.model are set or unset."""
+def test_kb_chat_surface_result_unset_branch(db, llm_cfg):
+    """007-R2 + Phase 1: the body returns the 501-surface when either
+    llm.endpoint or llm.model is unset (no LLM call, no Qdrant call)."""
     cfg = dict(llm_cfg)
     result = dispatch(_ctx(db, config=cfg), "kb_chat", {"query": "hi"})
     assert result == {
@@ -83,6 +82,18 @@ def test_kb_chat_surface_result_both_branches(db, llm_cfg):
             "remediation": _CHAT_REMEDIATION,
         },
     }, f"kb_chat surface result drifted: {result!r}"
+
+
+def test_kb_chat_set_branch_attempts_grounding(db, monkeypatch):
+    """Phase 1 (EYWA-76): when both knobs are set, the body attempts
+    grounding — it resolves Qdrant + embeds + calls the LLM (not the
+    501 surface).  With Qdrant unavailable the body returns
+    qdrant_unavailable (not not_implemented)."""
+    cfg = {"llm": {"endpoint": "http://llm:8080", "model": "some-model"}}
+    result = dispatch(_ctx(db, config=cfg), "kb_chat", {"query": "hi"})
+    assert result["ok"] is False
+    assert result["error"]["code"] != "not_implemented"
+    assert result["error"]["code"] in ("qdrant_unavailable", "embedding_unavailable")
 
 
 # ---------------------------------------------------------------------------
@@ -218,3 +229,100 @@ def test_kb_chat_config_none_fails_closed(db, monkeypatch):
     }, f"kb_chat config=None result drifted: {result!r}"
     assert calls["qdrant"] == 0
     assert calls["embed"] == 0
+
+
+# ---------------------------------------------------------------------------
+# (f) Phase 1 (EYWA-76): the set branch grounds via SGLang
+# ---------------------------------------------------------------------------
+
+def test_kb_chat_grounds_via_sglang(db, monkeypatch):
+    """Phase 1: both knobs set → the body retrieves context (Qdrant +
+    embed) and calls the SGLang endpoint; returns {ok, answer, sources}."""
+    import digital_twins.mcp.dispatch as dispatch_mod
+
+    class _FakePoint:
+        def __init__(self, score, payload):
+            self.score = score
+            self.payload = payload
+
+    class _FakeResult:
+        def __init__(self, points):
+            self.points = points
+
+    class _FakeClient:
+        def query_points(self, coll, query=None, query_filter=None, limit=None, with_payload=False, **kw):
+            return _FakeResult([
+                _FakePoint(0.9, {"text": "sglang serves qwen3.8 27b", "source_url": "u1", "source": "docs"}),
+                _FakePoint(0.5, {"text": "other content", "source_url": "u2", "source": "docs"}),
+            ])
+
+    def fake_qdrant(cfg):
+        return _FakeClient()
+
+    def fake_embed(cfg, text):
+        return [0.1] * 384
+
+    class _FakeLLM:
+        def complete(self, prompt):
+            assert "sglang serves qwen3.8 27b" in prompt
+            assert "Question:" in prompt
+            return "Use sglang to serve qwen3.8 27b."
+
+    def fake_build_llm_client(cfg):
+        return _FakeLLM()
+
+    monkeypatch.setattr(dispatch_mod, "_resolve_qdrant_client", fake_qdrant, raising=False)
+    monkeypatch.setattr(dispatch_mod, "_embed_query", fake_embed, raising=False)
+    monkeypatch.setattr("digital_twins.ingest.llm.build_llm_client", fake_build_llm_client, raising=False)
+
+    cfg = {
+        "llm": {"endpoint": "http://llm:8080", "model": "some-model"},
+        "qdrant": {"url": "http://127.0.0.1:6333"},
+        "embedding": {"model": "BAAI/bge-small-en-v1.5", "device": "cpu"},
+    }
+    result = dispatch(_ctx(db, config=cfg), "kb_chat", {"query": "how to serve qwen3.8 27b?"})
+    assert result["ok"] is True
+    assert result["answer"] == "Use sglang to serve qwen3.8 27b."
+    assert len(result["sources"]) == 2
+    assert result["sources"][0]["source_url"] == "u1"
+
+
+def test_kb_chat_llm_error_maps_to_llm_unavailable(db, monkeypatch):
+    """Phase 1: LLM endpoint failure → llm_unavailable (not a traceback)."""
+    import digital_twins.mcp.dispatch as dispatch_mod
+
+    class _FakePoint:
+        def __init__(self, score, payload):
+            self.score = score
+            self.payload = payload
+
+    class _FakeResult:
+        def __init__(self, points):
+            self.points = points
+
+    class _FakeClient:
+        def query_points(self, coll, query=None, query_filter=None, limit=None, with_payload=False, **kw):
+            return _FakeResult([_FakePoint(0.9, {"text": "ctx", "source_url": "u", "source": "docs"})])
+
+    def fake_qdrant(cfg):
+        return _FakeClient()
+
+    def fake_embed(cfg, text):
+        return [0.1] * 384
+
+    class _FailingLLM:
+        def complete(self, prompt):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(dispatch_mod, "_resolve_qdrant_client", fake_qdrant, raising=False)
+    monkeypatch.setattr(dispatch_mod, "_embed_query", fake_embed, raising=False)
+    monkeypatch.setattr("digital_twins.ingest.llm.build_llm_client", lambda cfg: _FailingLLM(), raising=False)
+
+    cfg = {
+        "llm": {"endpoint": "http://llm:8080", "model": "some-model"},
+        "qdrant": {"url": "http://127.0.0.1:6333"},
+        "embedding": {"model": "BAAI/bge-small-en-v1.5", "device": "cpu"},
+    }
+    result = dispatch(_ctx(db, config=cfg), "kb_chat", {"query": "hi"})
+    assert result["ok"] is False
+    assert result["error"]["code"] == "llm_unavailable"
