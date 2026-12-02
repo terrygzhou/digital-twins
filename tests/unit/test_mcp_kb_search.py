@@ -320,7 +320,7 @@ def test_kb_search_success_shape_sorted_desc(db, monkeypatch):
         assert set(r.keys()) == {"score", "source_url", "text", "source",
                                   "chunk_index", "id", "item_id",
                                   "full_content", "content_snippet",
-                                  "images"}
+                                  "images", "rrf_score", "via"}
         assert r["images"] == []
     # the highest-score row is first
     assert result["results"][0]["source_url"] == "high"
