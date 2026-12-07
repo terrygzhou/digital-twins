@@ -16,10 +16,15 @@ dependencies = [
   "python-dotenv>=1.0",
   "qdrant-client>=1.7",
   "neo4j>=5.0",
+  # 028 research providers (research_run): the web-search providers
+  # (tavily/serpapi/searxng) issue HTTP calls through requests.
+  "requests>=2.31",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+# build: tests/integration/test_pypi_build.py builds the wheel via
+# `python -m build` (PEP 517) as part of the suite.
+dev = ["pytest>=8.0", "build>=1.0"]
 # Local in-process embedding (the pinned BGE model via sentence-transformers).
 # A ~5 GB install with the CUDA-bundled torch wheel on GPU hosts; on
 # CPU-only hosts install the CPU wheel first (see README):
