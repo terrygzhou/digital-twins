@@ -236,24 +236,32 @@ def _neo4j_driver_factory(config, tenant_install: bool = False):
     / FR-003: the credential knobs reach the driver here (pre-US2 they
     reached only ``health.check_neo4j``).
 
-    025 FR-7: ``tenant_install=True`` marks a tenant-partitioned write
-    path; the resolved URL MUST then carry a ``?db=<slug>`` pin or
-    construction fails fast (spec section 5.3).  Reads keep the default
-    ``False`` — a missing pin on a read silently falls through to the
-    server-default database, and that asymmetry is the contract.
+    025 FR-7 (T5 edition-conditional): ``tenant_install=True`` marks a
+    tenant-partitioned write path; the FR-7 guard verifies the tenant
+    isolation mechanism:
+    - Enterprise: the resolved URL MUST carry a ``?db=<slug>`` pin.
+    - Community: channel scope MUST be configured (``neo4j.channel_scope``).
+    Construction fails fast when the required mechanism is missing.
+    Reads keep the default ``False`` — the asymmetry is the contract.
     """
     url = get(config, "neo4j.url")
     user = get(config, "neo4j.user")
     password = get(config, "neo4j.password")
 
     def factory():
-        if tenant_install and "?db=" not in (url or ""):
-            from digital_twins.config.loader import ConfigError
-            raise ConfigError(
-                "025 FR-7: tenant-partitioned write path requires a "
-                "?db=<slug> pin on neo4j.url (KB_NEO4J__URL); got "
-                "%r without the pin - refusing to silently target the "
-                "server-default database" % url)
+        if tenant_install:
+            # FR-7 guard: edition-conditional tenant isolation check.
+            # On Enterprise, requires ?db= pin; on Community, requires
+            # channel_scope. Raises ConfigError if missing.
+            from digital_twins.guard import guard_tenant_isolation
+            guard_tenant_isolation(
+                None,  # driver not yet constructed; guard checks config/url
+                caller="_neo4j_driver_factory",
+                config=config,
+                channel_scope=get(config, "neo4j.channel_scope"),
+                edition=get(config, "neo4j.edition"),
+                url=url,  # pass URL for Enterprise ?db= check
+            )
         if not (url and user and password):
             from digital_twins.config.loader import ConfigError
             raise ConfigError(
@@ -272,11 +280,14 @@ def build_neo4j_driver(config, tenant_install: bool = False):
     Convenience alias for callers that want the driver immediately rather
     than a lazy zero-arg factory.
 
-    025 FR-7: ``tenant_install=True`` marks a tenant-partitioned write
-    path (ingest, migrate_s4, tenant-scoped CLI) and requires a
-    ``?db=`` pin on ``neo4j.url``; construction raises ``ConfigError``
-    without one.  Read paths keep the default ``False`` — the asymmetry
-    is the contract (spec section 5.3, FR-7).
+    025 FR-7 (T5 edition-conditional): ``tenant_install=True`` marks a
+    tenant-partitioned write path (ingest, migrate_s4, tenant-scoped CLI)
+    and requires the tenant isolation mechanism:
+    - Enterprise: ``?db=`` pin on ``neo4j.url``.
+    - Community: ``neo4j.channel_scope`` must be configured.
+    Construction raises ``ConfigError`` when the required mechanism is
+    missing.  Read paths keep the default ``False`` — the asymmetry is
+    the contract (spec section 5.3, FR-7, T5).
 
     Returns the raw ``neo4j.GraphDatabase.driver`` object unchanged (no
     wrapper, no adapter). Callers that execute Cypher against it must

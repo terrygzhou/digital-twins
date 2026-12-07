@@ -74,7 +74,9 @@ PROVENANCE = (
 
 
 def expand_relatives(neo4j, item_id: str, limit: int = 5,
-                     tenant_install: bool = False) -> list[dict]:
+                     tenant_install: bool = False,
+                     config: dict | None = None,
+                     channel_scope: str | None = None) -> list[dict]:
     """Return sibling ``SourceItem`` rows in the same channel as the
     given ``item_id`` (excluding the hit itself).
 
@@ -83,64 +85,53 @@ def expand_relatives(neo4j, item_id: str, limit: int = 5,
     ``{"item_id", "content_hash"}`` dicts, empty when there are no
     siblings or the graph has no entry for that ``item_id`` yet.
 
-    *tenant_install*: when True, the FR-7 guard verifies the driver's
-    URL carries a ``?db=`` pin and raises
-    :class:`~digital_twins.config.schema.ConfigError` if it does not.
+    *tenant_install*: when True, the FR-7 guard verifies the tenant
+    isolation mechanism (edition-conditional per 025 T5):
+    - Enterprise: driver URL must carry ``?db=<slug>`` pin.
+    - Community: channel scope must be present (config or param).
+    Raises :class:`~digital_twins.config.schema.ConfigError` if the
+    required isolation mechanism is missing.
     """
     if tenant_install:
-        _guard_db_pin(neo4j, "expand_relatives")
+        _guard_db_pin(neo4j, "expand_relatives",
+                      config=config, channel_scope=channel_scope)
     with neo4j.session() as session:
         rows = session.run(EXPAND_RELATIVES, hit=item_id, limit=limit).data()
     return [dict(r) for r in rows]
 
 
-def provenance(neo4j, item_id: str, tenant_install: bool = False) -> dict | None:
+def provenance(neo4j, item_id: str, tenant_install: bool = False,
+               config: dict | None = None,
+               channel_scope: str | None = None) -> dict | None:
     """Return the ``SourceItem`` record for one ``item_id`` (or None).
 
-    *tenant_install*: when True, the FR-7 guard verifies the driver's
-    URL carries a ``?db=`` pin and raises
-    :class:`~digital_twins.config.schema.ConfigError` if it does not.
+    *tenant_install*: when True, the FR-7 guard verifies the tenant
+    isolation mechanism (edition-conditional per 025 T5):
+    - Enterprise: driver URL must carry ``?db=<slug>`` pin.
+    - Community: channel scope must be present (config or param).
+    Raises :class:`~digital_twins.config.schema.ConfigError` if the
+    required isolation mechanism is missing.
     """
     if tenant_install:
-        _guard_db_pin(neo4j, "provenance")
+        _guard_db_pin(neo4j, "provenance",
+                      config=config, channel_scope=channel_scope)
     with neo4j.session() as session:
         rows = session.run(PROVENANCE, hit=item_id).data()
     return dict(rows[0]) if rows else None
 
 
-def _guard_db_pin(driver, caller: str) -> None:
-    """FR-7 guard helper (mirrors ``neo4j_migration._guard_db_pin``).
+def _guard_db_pin(driver, caller: str, config: dict | None = None,
+                  channel_scope: str | None = None) -> None:
+    """FR-7 guard helper: edition-conditional tenant isolation guard.
 
-    Verifies the driver's URL carries a ``?db=`` pin. Raises
-    :class:`~digital_twins.config.schema.ConfigError` if the URL is
-    missing or has no ``?db=`` query parameter.
+    Delegates to :func:`digital_twins.guard.guard_tenant_isolation`:
+    - Enterprise: verifies driver URL carries ``?db=<slug>`` pin.
+    - Community: verifies channel scope is present (Community has no
+      multi-DB support; ``?db=`` is Enterprise-only).
+
+    Raises :class:`~digital_twins.config.schema.ConfigError` when the
+    required isolation mechanism is missing.
     """
-    from urllib.parse import urlparse, parse_qs
-    from digital_twins.config import ConfigError
-
-    url: str | None = None
-    addr = getattr(driver, "_address", None)
-    if addr:
-        if isinstance(addr, str):
-            url = addr
-        else:
-            host, port = addr
-            url = f"bolt://{host}:{port}"
-
-    if not url:
-        raise ConfigError(
-            f"FR-7 guard ({caller}): driver URL not accessible; "
-            f"cannot verify ?db= pin on a tenant install. Rebuild the "
-            f"driver via build_neo4j_driver() which carries the pin "
-            f"from config.")
-
-    parsed = urlparse(url)
-    qs = parse_qs(parsed.query)
-    if not qs.get("db"):
-        raise ConfigError(
-            f"FR-7 guard ({caller}): driver URL {url!r} has no ?db= "
-            f"query parameter. On a tenant install, KB_NEO4J__URL "
-            f"must carry the ?db=<tenant> pin, or the query will "
-            f"silently fall through to the server default. Rebuild "
-            f"the driver via build_neo4j_driver() which carries the "
-            f"pin from config.")
+    from digital_twins.guard import guard_tenant_isolation
+    guard_tenant_isolation(
+        driver, caller=caller, config=config, channel_scope=channel_scope)
