@@ -127,10 +127,10 @@ def test_backfill_point_count_invariant(legacy_seeded, test_owner_tag):
     apply_v6 + backfill — no data loss, NFR-15 additive-only."""
     db, qdrant = legacy_seeded
 
-    # Migrate 003-era DB to v6
+    # Migrate 003-era DB to the current schema version (v7 since 028)
     migrate(db)
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    assert version == 6, f"migrate() must land at v6, got {version}"
+    assert version == 7, f"migrate() must land at v7, got {version}"
 
     # Install tenant must be seeded by apply_v6
     rows = db.execute(
