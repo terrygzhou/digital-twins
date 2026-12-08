@@ -29,19 +29,20 @@ caller explicitly threads a Neo4j driver into the retrieval path.
 Callers that leave ``neo4j`` at its default (``None``) skip every
 function here entirely — the Qdrant-only retrieval path is unchanged.
 
-025 FR-7 guard: all pinned Cypher in this module runs against the
-session's database (the one the driver was built with, i.e.
-``KB_NEO4J__URL``'s ``?db=`` target, or ``neo4j`` if unset). Both
-queries are read-only; on a tenant install the driver URL MUST carry
-the ``?db=`` pin or the reads silently fall through to the server
-default.
+025 FR-7 guard (T5 edition-conditional, EYWA-110): the ``tenant_install``
+keyword argument on :func:`expand_relatives` and :func:`provenance`
+makes tenant isolation *runtime*-enforced:
 
-The ``tenant_install`` keyword argument on :func:`expand_relatives`
-and :func:`provenance` makes this guard *runtime*: when the caller
-declares it is operating a tenant database, the function verifies the
-driver URL carries the ``?db=`` pin and raises
-:class:`~digital_twins.config.schema.ConfigError` if it does not
-(plan D6, FR-7 guard).
+- **Enterprise** (URL carries ``?db=``): the driver URL MUST carry the
+  ``?db=<slug>`` pin or the reads silently fall through to the server
+  default — :class:`~digital_twins.config.schema.ConfigError`. The
+  database is the boundary, so the unscoped query templates run.
+- **Community**: a resolved channel scope is REQUIRED — a tenant-scoped
+  query without scope is rejected (``ConfigError``, spec 025 T5) — and
+  the channel-scoped query templates run (``WHERE ... IN $channels``),
+  so a cross-tenant ``item_id`` matches nothing. The per-tenant scope is
+  resolved at call time by
+  :func:`~digital_twins.tenant_service.resolve_channel_scope`.
 """
 
 from __future__ import annotations
@@ -72,66 +73,151 @@ PROVENANCE = (
     "si.content_hash AS content_hash"
 )
 
+# --- 025 T5 (EYWA-110): Community channel-scoped read queries -----------------
+# On Community edition there is no ?db= multi-DB boundary, so tenant
+# isolation is enforced IN the query: both the hit and any returned
+# relatives must carry a channel inside the tenant's resolved scope.
+# A cross-tenant item_id therefore matches nothing (the WHERE on the hit
+# fails) — the read cannot cross the tenant boundary.
+
+EXPAND_RELATIVES_SCOPED = (
+    "MATCH (hit:SourceItem {item_id: $hit}) "
+    "WHERE hit.channel IN $channels "
+    "OPTIONAL MATCH (sib:SourceItem) "
+    "WHERE sib.channel IN $channels AND sib.channel = hit.channel "
+    "AND sib.item_id <> $hit "
+    "RETURN sib.item_id AS item_id, sib.content_hash AS content_hash "
+    "LIMIT $limit"
+)
+
+PROVENANCE_SCOPED = (
+    "MATCH (si:SourceItem {item_id: $hit}) "
+    "WHERE si.channel IN $channels "
+    "RETURN si.item_id AS item_id, si.channel AS channel, "
+    "si.content_hash AS content_hash"
+)
+
+
+def _resolve_tenant_read(neo4j, caller: str,
+                         config: dict | None,
+                         channel_scope) -> tuple[bool, list]:
+    """FR-7 guard for a tenant-scoped READ (025 T5 edition-conditional).
+
+    Returns ``(scoped, channels)``:
+
+    - **Enterprise** (URL carries ``?db=``, or ``neo4j.edition`` set to
+      ``enterprise``): verifies the ``?db=`` pin via the shared guard and
+      returns ``(False, [])`` — the database IS the tenant boundary, so
+      the unscoped query templates run.
+    - **Community**: requires a resolved channel scope — a tenant-scoped
+      query without scope is REJECTED (``ConfigError``, spec 025 T5) —
+      and returns ``(True, channels)`` so the caller runs the channel-
+      scoped query templates.
+    """
+    from digital_twins.guard import (
+        edition_from_url, guard_tenant_isolation, require_channel_scope,
+    )
+    from digital_twins.config.schema import get
+
+    url = None
+    if config is not None:
+        url = get(config, "neo4j.url")
+    if not url:
+        from digital_twins.guard import _extract_driver_url
+        url = _extract_driver_url(neo4j)
+
+    edition = None
+    if config is not None:
+        edition = get(config, "neo4j.edition")
+    if edition is None:
+        edition = edition_from_url(url)
+
+    if edition == "enterprise":
+        # Enterprise: the ?db= pin IS the isolation boundary.
+        guard_tenant_isolation(
+            neo4j, caller=caller, config=config, edition="enterprise",
+            url=url)
+        return False, []
+
+    # Community: resolve the scope — param first, then the install-wide
+    # config knob. require_channel_scope rejects an empty scope.
+    scope = channel_scope
+    if not scope and config is not None:
+        scope = get(config, "neo4j.channel_scope")
+    channels = require_channel_scope(caller, scope)
+    return True, channels
+
 
 def expand_relatives(neo4j, item_id: str, limit: int = 5,
                      tenant_install: bool = False,
                      config: dict | None = None,
-                     channel_scope: str | None = None) -> list[dict]:
+                     channel_scope=None) -> list[dict]:
     """Return sibling ``SourceItem`` rows in the same channel as the
     given ``item_id`` (excluding the hit itself).
 
     ``item_id`` must be the join key — the Qdrant payload ``item_id``
     (= the source's ``item.key``).  Returns a list of
     ``{"item_id", "content_hash"}`` dicts, empty when there are no
-    siblings or the graph has no entry for that ``item_id`` yet.
+    siblings, the graph has no entry for that ``item_id`` yet, or (on a
+    Community tenant install) the item sits OUTSIDE the caller's channel
+    scope — a cross-tenant ``item_id`` simply matches nothing.
 
-    *tenant_install*: when True, the FR-7 guard verifies the tenant
-    isolation mechanism (edition-conditional per 025 T5):
-    - Enterprise: driver URL must carry ``?db=<slug>`` pin.
-    - Community: channel scope must be present (config or param).
+    *tenant_install*: when True, the FR-7 guard enforces tenant
+    isolation (edition-conditional per 025 T5):
+    - Enterprise: driver URL must carry ``?db=<slug>`` pin; the unscoped
+      query runs (the database is the boundary).
+    - Community: a resolved channel scope is REQUIRED — a scope-less
+      tenant-scoped query is rejected with ``ConfigError`` — and the
+      channel-scoped query template runs (``WHERE ... IN $channels``).
     Raises :class:`~digital_twins.config.schema.ConfigError` if the
     required isolation mechanism is missing.
     """
+    scoped = False
+    channels: list = []
     if tenant_install:
-        _guard_db_pin(neo4j, "expand_relatives",
-                      config=config, channel_scope=channel_scope)
-    with neo4j.session() as session:
-        rows = session.run(EXPAND_RELATIVES, hit=item_id, limit=limit).data()
+        scoped, channels = _resolve_tenant_read(
+            neo4j, "expand_relatives", config, channel_scope)
+    if scoped:
+        with neo4j.session() as session:
+            rows = session.run(
+                EXPAND_RELATIVES_SCOPED,
+                hit=item_id, limit=limit, channels=channels).data()
+    else:
+        with neo4j.session() as session:
+            rows = session.run(EXPAND_RELATIVES, hit=item_id,
+                               limit=limit).data()
     return [dict(r) for r in rows]
 
 
 def provenance(neo4j, item_id: str, tenant_install: bool = False,
                config: dict | None = None,
-               channel_scope: str | None = None) -> dict | None:
+               channel_scope=None) -> dict | None:
     """Return the ``SourceItem`` record for one ``item_id`` (or None).
 
-    *tenant_install*: when True, the FR-7 guard verifies the tenant
-    isolation mechanism (edition-conditional per 025 T5):
-    - Enterprise: driver URL must carry ``?db=<slug>`` pin.
-    - Community: channel scope must be present (config or param).
+    *tenant_install*: when True, the FR-7 guard enforces tenant
+    isolation (edition-conditional per 025 T5):
+    - Enterprise: driver URL must carry ``?db=<slug>`` pin; the unscoped
+      query runs (the database is the boundary).
+    - Community: a resolved channel scope is REQUIRED — a scope-less
+      tenant-scoped query is rejected with ``ConfigError`` — and the
+      channel-scoped query template runs, so an out-of-scope ``item_id``
+      returns ``None`` instead of the other tenant's record.
     Raises :class:`~digital_twins.config.schema.ConfigError` if the
     required isolation mechanism is missing.
     """
+    scoped = False
+    channels: list = []
     if tenant_install:
-        _guard_db_pin(neo4j, "provenance",
-                      config=config, channel_scope=channel_scope)
-    with neo4j.session() as session:
-        rows = session.run(PROVENANCE, hit=item_id).data()
+        scoped, channels = _resolve_tenant_read(
+            neo4j, "provenance", config, channel_scope)
+    if scoped:
+        with neo4j.session() as session:
+            rows = session.run(
+                PROVENANCE_SCOPED, hit=item_id, channels=channels).data()
+    else:
+        with neo4j.session() as session:
+            rows = session.run(PROVENANCE, hit=item_id).data()
     return dict(rows[0]) if rows else None
 
 
-def _guard_db_pin(driver, caller: str, config: dict | None = None,
-                  channel_scope: str | None = None) -> None:
-    """FR-7 guard helper: edition-conditional tenant isolation guard.
 
-    Delegates to :func:`digital_twins.guard.guard_tenant_isolation`:
-    - Enterprise: verifies driver URL carries ``?db=<slug>`` pin.
-    - Community: verifies channel scope is present (Community has no
-      multi-DB support; ``?db=`` is Enterprise-only).
-
-    Raises :class:`~digital_twins.config.schema.ConfigError` when the
-    required isolation mechanism is missing.
-    """
-    from digital_twins.guard import guard_tenant_isolation
-    guard_tenant_isolation(
-        driver, caller=caller, config=config, channel_scope=channel_scope)

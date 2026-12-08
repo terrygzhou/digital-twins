@@ -151,12 +151,26 @@ def serve_once_tick(db, config) -> dict:
             # the driver is resolved from config (None = Qdrant-only
             # fallback when unconfigured / unconstructable).
             neo4j_driver = _resolve_neo4j_driver(merged_config)
+            # 025 T5 (EYWA-110): tenant-scoped graph writes on the
+            # schedule surface — the scheduler fires as the install, so
+            # resolve the INSTALL tenant's channel scope under an
+            # isolation posture (None = no isolation configured; write
+            # stays unscoped).
+            channel_scope = None
+            from ..guard import isolation_configured
+            if isolation_configured(merged_config):
+                from ..tenant_service import resolve_channel_scope
+                channel_scope = resolve_channel_scope(
+                    db, 1, merged_config,
+                    channels=list((merged_config.get("sources")
+                                   or {}).keys()))
             run_pipeline(
                 merged_config, db, qdrant, embedder, neo4j_driver,
                 source_names=[source],
                 trigger="schedule",
                 scheduled_by=owner,
                 owner=owner,
+                channel_scope=channel_scope,
             )
         except Exception:
             # R-07: a failed fire is audited and advanced — never silent,
@@ -197,12 +211,22 @@ def _resolve_neo4j_driver(config):
             "schedule tick: neo4j.url/user/password not fully configured "
             "— proceeding Qdrant-only (no graph writes)")
         return None
+    # 025 T5 (EYWA-110): when the install declares an isolation posture,
+    # the scheduled write path is tenant-partitioned — build with
+    # tenant_install=True so the FR-7 guard fires (Enterprise: ?db= pin;
+    # Community: channel scope configured). Fail-fast: a construction
+    # failure here is a misconfigured isolation posture, not a transient
+    # Qdrant-only condition, so it propagates (never silent).
+    from ..guard import isolation_configured
     try:
-        return build_neo4j_driver(config)
-    except Exception as exc:
+        return build_neo4j_driver(config,
+                                  tenant_install=isolation_configured(config))
+    except Exception:
+        if isolation_configured(config):
+            raise
         logging.warning(
-            "schedule tick: Neo4j driver construction failed (%s) — "
-            "proceeding Qdrant-only (no graph writes)", exc)
+            "schedule tick: Neo4j driver construction failed — "
+            "proceeding Qdrant-only (no graph writes)", exc_info=True)
         return None
 
 

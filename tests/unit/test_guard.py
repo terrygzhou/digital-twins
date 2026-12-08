@@ -193,3 +193,90 @@ class TestBuildTenantDriverUrl:
             "bolt://host:7687", "kb-pk", edition="community",
             channel_scope="kb-pk")
         assert url == "bolt://host:7687"
+
+class TestEditionFromUrl:
+    """Deterministic edition resolution from the driver URL (EYWA-110)."""
+
+    def test_db_pin_is_enterprise(self):
+        from digital_twins.guard import edition_from_url
+        assert edition_from_url("bolt://host:7687?db=kb-pk") == "enterprise"
+
+    def test_plain_url_is_community(self):
+        from digital_twins.guard import edition_from_url
+        assert edition_from_url("bolt://host:7687") == "community"
+
+    def test_none_url_is_community(self):
+        from digital_twins.guard import edition_from_url
+        assert edition_from_url(None) == "community"
+
+
+class TestIsolationConfigured:
+    """The guard activates only under a declared isolation posture."""
+
+    def test_no_config(self):
+        from digital_twins.guard import isolation_configured
+        assert isolation_configured(None) is False
+        assert isolation_configured({}) is False
+
+    def test_edition_knob(self):
+        from digital_twins.guard import isolation_configured
+        assert isolation_configured(
+            {"neo4j": {"edition": "community"}}) is True
+
+    def test_channel_scope_knob(self):
+        from digital_twins.guard import isolation_configured
+        assert isolation_configured(
+            {"neo4j": {"channel_scope": "kb-pk"}}) is True
+
+    def test_tenant_channels_knob(self):
+        from digital_twins.guard import isolation_configured
+        assert isolation_configured(
+            {"neo4j": {"tenant_channels": '{"kb-pk": ["personal"]}'}}) is True
+
+
+class TestNormalizeAndRequireScope:
+    """Scope normalization + the Community reject-without-scope rule."""
+
+    def test_normalize_str(self):
+        from digital_twins.guard import normalize_scope
+        assert normalize_scope("kb-pk") == ["kb-pk"]
+
+    def test_normalize_list(self):
+        from digital_twins.guard import normalize_scope
+        assert normalize_scope(["a", "b"]) == ["a", "b"]
+
+    def test_normalize_none(self):
+        from digital_twins.guard import normalize_scope
+        assert normalize_scope(None) == []
+
+    def test_require_returns_scope(self):
+        from digital_twins.guard import require_channel_scope
+        assert require_channel_scope("t", "kb-pk") == ["kb-pk"]
+
+    def test_require_rejects_none(self):
+        from digital_twins.guard import require_channel_scope
+        with pytest.raises(ConfigError):
+            require_channel_scope("t", None)
+
+    def test_require_rejects_empty_list(self):
+        from digital_twins.guard import require_channel_scope
+        with pytest.raises(ConfigError):
+            require_channel_scope("t", [])
+
+
+class TestCommunityGuardAcceptsTenantChannels:
+    """The Community driver-construction guard accepts the per-tenant
+    mapping (neo4j.tenant_channels) as a configured scope (EYWA-110)."""
+
+    def test_tenant_channels_satisfies_community_guard(self):
+        _guard_community_channel_scope(
+            None, "factory",
+            config={"neo4j": {"tenant_channels": '{"kb-pk": ["personal"]}'}})
+
+    def test_channel_scope_satisfies_community_guard(self):
+        _guard_community_channel_scope(
+            None, "factory", config={"neo4j": {"channel_scope": "kb-pk"}})
+
+    def test_neither_raises(self):
+        with pytest.raises(ConfigError):
+            _guard_community_channel_scope(None, "factory", config={})

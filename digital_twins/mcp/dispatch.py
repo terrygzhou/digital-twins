@@ -309,6 +309,28 @@ def _resolve_qdrant_factory(config, collection: str = ""):
     return factory
 
 
+def _resolve_write_channel_scope(ctx, config) -> list | None:
+    """Resolve the caller's tenant channel scope for graph WRITES.
+
+    025 T5 (EYWA-110): the write-side counterpart of the read-path
+    scope resolution.  Returns ``None`` when the install declares no
+    isolation posture (or no state-DB handle is available) — the write
+    stays unscoped (legacy single-tenant posture).  Otherwise returns
+    the tenant's resolved scope, which may be ``[]``: an empty scope
+    rejects EVERY channel write (fail-closed — a provisioned tenant
+    without a ``neo4j.tenant_channels`` entry must not write the
+    shared Community graph at all).
+    """
+    from ..guard import isolation_configured
+    if not isolation_configured(config) or getattr(ctx, "db", None) is None:
+        return None
+    from ..tenant_service import resolve_channel_scope
+    channels = list((config or {}).get("sources", {}).keys())
+    return resolve_channel_scope(
+        ctx.db, getattr(ctx, "caller_tenant_id", None) or 1,
+        config, channels=channels)
+
+
 def _resolve_neo4j_driver(config):
     """Lazy Neo4j driver resolver (S4 alignment, task 3.3).
 
@@ -334,17 +356,26 @@ def _resolve_neo4j_driver(config):
             "— proceeding Qdrant-only (no graph writes)")
         return None
 
+    # 025 T5 (EYWA-110): under an isolation posture the kb_ingest write
+    # path is tenant-partitioned — build with tenant_install=True so the
+    # FR-7 guard fires; a construction failure then propagates (misconfig,
+    # not a transient Qdrant-only condition).
+    from ..guard import isolation_configured
+    isolated = isolation_configured(config)
+
     def factory():
         from ..scheduler.loop import build_neo4j_driver
-        driver = build_neo4j_driver(config)
+        driver = build_neo4j_driver(config, tenant_install=isolated)
         return driver
 
     try:
         return factory()
-    except Exception as exc:
+    except Exception:
+        if isolated:
+            raise
         logging.warning(
-            "kb_ingest: Neo4j driver construction failed (%s) — "
-            "proceeding Qdrant-only (no graph writes)", exc)
+            "kb_ingest: Neo4j driver construction failed — "
+            "proceeding Qdrant-only (no graph writes)", exc_info=True)
         return None
 
 
@@ -459,6 +490,11 @@ def _kb_schedule_run_body(ctx: MCPContext, args: dict) -> dict:
     embedder = _resolve_embedder(config)
     merged = merge_user_config(config, ctx.db, owner, source=source)
 
+    # 025 T5 (EYWA-110): tenant-scoped graph writes — resolve the
+    # caller's tenant channel scope (None = no isolation posture;
+    # write stays unscoped).
+    channel_scope = _resolve_write_channel_scope(ctx, merged)
+
     try:
         summary = run_pipeline(
             merged, ctx.db, qdrant, embedder,
@@ -466,6 +502,7 @@ def _kb_schedule_run_body(ctx: MCPContext, args: dict) -> dict:
             trigger="mcp",
             scheduled_by=ctx.caller_email,
             owner=owner,
+            channel_scope=channel_scope,
         )
     except Exception as exc:
         # The pipeline writes its own `failed` audit row on the exception
@@ -1024,12 +1061,32 @@ def _attach_graph_expansion(ctx, rows: list) -> list:
     """
     from ..ingest import graph_query
     from ..config.schema import get as cfg_get
+    from ..guard import isolation_configured
     url = cfg_get(ctx.config, "neo4j.url")
     if not url:
         return rows  # neo4j not configured — skip graph expansion
+
+    # 025 T5 (EYWA-110): resolve the caller's tenant channel scope at
+    # call time. When the install declares an isolation posture, the
+    # guard is ALWAYS-ON for tenant traffic: the driver is built with
+    # tenant_install=True and every expansion query carries the tenant's
+    # resolved scope (Community) or the ?db= pin (Enterprise). A
+    # scope-less tenant-scoped query is rejected (ConfigError, fail-fast).
+    tenant_id = getattr(ctx, "caller_tenant_id", None) or 1
+    tenant_install = False
+    channel_scope = None
+    if isolation_configured(ctx.config):
+        from ..tenant_service import resolve_channel_scope
+        channels = list((ctx.config or {}).get("sources", {}).keys())
+        if ctx.db is not None:
+            channel_scope = resolve_channel_scope(
+                ctx.db, tenant_id, ctx.config, channels=channels)
+            tenant_install = channel_scope is not None
+
     try:
         from ..scheduler.loop import build_neo4j_driver
-        driver = build_neo4j_driver(ctx.config)
+        driver = build_neo4j_driver(ctx.config,
+                                    tenant_install=tenant_install)
     except Exception:
         return rows  # driver construction failed — Qdrant-only result
 
@@ -1038,7 +1095,11 @@ def _attach_graph_expansion(ctx, rows: list) -> list:
             item_id = (row.get("payload") or {}).get("item_id") or row.get("item_id")
             if not item_id:
                 continue
-            row["related"] = graph_query.expand_relatives(driver, item_id)
+            row["related"] = graph_query.expand_relatives(
+                driver, item_id,
+                tenant_install=tenant_install,
+                config=ctx.config,
+                channel_scope=channel_scope)
         return rows
     finally:
         driver.close()
@@ -1380,6 +1441,10 @@ def _kb_ingest_body(ctx: MCPContext, args: dict) -> dict:
     #    unconfigured or unconstructable, the resolver returns None
     #    and the run proceeds Qdrant-only (logged, not fatal).
     neo4j_driver = _resolve_neo4j_driver(merged_cfg)
+    # 025 T5 (EYWA-110): tenant-scoped graph writes — the resolved
+    # per-tenant channel scope rejects an out-of-scope channel (None =
+    # no isolation posture configured; write stays unscoped).
+    channel_scope = _resolve_write_channel_scope(ctx, merged_cfg)
     run_pipeline = globals().get("run_pipeline", _pipeline_mod.run_pipeline)
     try:
         summary = run_pipeline(
@@ -1388,6 +1453,7 @@ def _kb_ingest_body(ctx: MCPContext, args: dict) -> dict:
             trigger="mcp",
             scheduled_by=ctx.caller_email,
             owner=ctx.caller_email,
+            channel_scope=channel_scope,
         )
     except _pipeline_mod.PrerequisiteError as exc:
         # The pipeline writes its own `failed` audit row on the
@@ -1573,6 +1639,9 @@ def _kb_ingest_folder_body(ctx: MCPContext, args: dict) -> dict:
     # The body reads the module attribute at call time (the 006
     # monkeypatch seam — tests patch dispatch.run_pipeline).
     try:
+        # 025 T5 (EYWA-110): tenant-scoped graph writes (see
+        # _resolve_write_channel_scope).
+        channel_scope = _resolve_write_channel_scope(ctx, merged_cfg)
         summary = run_pipeline(
             merged_cfg, ctx.db, qdrant_factory, embedder, neo4j_driver,
             source_names=[source_name],
@@ -1580,6 +1649,7 @@ def _kb_ingest_folder_body(ctx: MCPContext, args: dict) -> dict:
             scheduled_by=ctx.caller_email,
             owner=ctx.caller_email,
             injected_sources={source_name: source},
+            channel_scope=channel_scope,
         )
     except PrerequisiteError as exc:
         # The pipeline writes its own `failed` audit row on the
