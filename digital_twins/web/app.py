@@ -874,24 +874,53 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         #    under the same KbItem.  Silently no-ops when neo4j is not
         #    configured (qdrant-only path unchanged).
         if body.get("expand"):
-            rows = self._attach_graph_expansion(rows)
+            rows = self._attach_graph_expansion(rows, tenant_id)
         self._send_json(200, {"results": rows})
 
-    def _attach_graph_expansion(self, rows: list) -> list:
+    def _attach_graph_expansion(self, rows: list,
+                                tenant_id: int | None = None) -> list:
         """Attach graph-relative sibling chunks to search results.
 
         Mirrors ``mcp.dispatch._attach_graph_expansion``.  No-ops when
         ``neo4j.url`` is not configured so the Qdrant-only path is
         unaffected.
+
+        025 T5 (EYWA-110): when the install declares an isolation
+        posture, the caller's tenant channel scope is resolved at call
+        time and every expansion query is tenant-scoped (Community)
+        or ``?db=``-pinned (Enterprise); a scope-less tenant-scoped
+        query is rejected (``ConfigError``, fail-fast).
         """
         from ..ingest import graph_query
         from ..config.schema import get as cfg_get
+        from ..guard import isolation_configured
         url = cfg_get(self.server.config, "neo4j.url")
         if not url:
             return rows
+
+        tenant_install = False
+        channel_scope = None
+        if isolation_configured(self.server.config):
+            from ..tenant_service import resolve_channel_scope
+            channels = list(
+                (self.server.config or {}).get("sources", {}).keys())
+            try:
+                with self.server._db_lock:
+                    channel_scope = resolve_channel_scope(
+                        self.server.db, tenant_id or 1,
+                        self.server.config, channels=channels)
+                tenant_install = channel_scope is not None
+            except Exception:
+                # No state-DB handle / resolution failure: fall back to
+                # the unguarded read (the tenant-store gate upstream is
+                # the primary rejection surface for unknown tenants).
+                channel_scope = None
+                tenant_install = False
+
         try:
             from ..scheduler.loop import build_neo4j_driver
-            driver = build_neo4j_driver(self.server.config)
+            driver = build_neo4j_driver(self.server.config,
+                                        tenant_install=tenant_install)
         except Exception:
             return rows
         try:
@@ -899,7 +928,11 @@ class _WebAppHandler(BaseHTTPRequestHandler):
                 chunk_id = row.get("id")
                 if not chunk_id:
                     continue
-                row["related"] = graph_query.expand_relatives(driver, chunk_id)
+                row["related"] = graph_query.expand_relatives(
+                    driver, chunk_id,
+                    tenant_install=tenant_install,
+                    config=self.server.config,
+                    channel_scope=channel_scope)
             return rows
         finally:
             driver.close()
@@ -1003,13 +1036,23 @@ class _WebAppHandler(BaseHTTPRequestHandler):
                     "web ingest: neo4j.url/user/password not fully "
                     "configured — proceeding Qdrant-only (no graph writes)")
                 return None
+            # 025 T5 (EYWA-110): under an isolation posture the web
+            # ingest write path is tenant-partitioned — the FR-7 guard
+            # fires at construction (Enterprise ?db= pin / Community
+            # channel scope); a construction failure then propagates
+            # instead of silently degrading to Qdrant-only.
+            from ..guard import isolation_configured
+            isolated = isolation_configured(cfg)
             try:
                 from ..scheduler.loop import build_neo4j_driver
-                return build_neo4j_driver(cfg)
-            except Exception as exc:
+                return build_neo4j_driver(cfg, tenant_install=isolated)
+            except Exception:
+                if isolated:
+                    raise
                 logging.warning(
-                    "web ingest: Neo4j driver construction failed (%s) — "
-                    "proceeding Qdrant-only (no graph writes)", exc)
+                    "web ingest: Neo4j driver construction failed — "
+                    "proceeding Qdrant-only (no graph writes)",
+                    exc_info=True)
                 return None
 
         def _resolve_qdrant():
@@ -1037,6 +1080,22 @@ class _WebAppHandler(BaseHTTPRequestHandler):
             # configured (graph writes on the web surface too); Qdrant-only
             # fallback when unconfigured / unconstructable.
             neo4j_driver = _resolve_neo4j_driver(merged_cfg)
+            # 025 T5 (EYWA-110): tenant-scoped graph writes — resolve the
+            # caller's tenant channel scope (None = no isolation posture;
+            # write stays unscoped).
+            channel_scope = None
+            from ..guard import isolation_configured
+            if isolation_configured(merged_cfg) and db is not None:
+                from ..tenant_service import resolve_channel_scope
+                with self.server._db_lock:
+                    acct = db.execute(
+                        "SELECT tenant_id FROM accounts WHERE email=?",
+                        (caller_email,)).fetchone()
+                scope = resolve_channel_scope(
+                    db, acct[0] if acct else 1, merged_cfg,
+                    channels=list((merged_cfg or {}).get(
+                        "sources", {}).keys()))
+                channel_scope = scope
             summary = run_pipeline(
                 merged_cfg,
                 db,
@@ -1047,6 +1106,7 @@ class _WebAppHandler(BaseHTTPRequestHandler):
                 trigger="web",
                 scheduled_by=caller_email,
                 owner=owner,
+                channel_scope=channel_scope,
             )
         except _pipeline_mod.PrerequisiteError as exc:
             # The pipeline has already audited this run 'failed' before

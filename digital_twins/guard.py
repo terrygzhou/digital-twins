@@ -28,6 +28,80 @@ from digital_twins.config import ConfigError
 logger = logging.getLogger(__name__)
 
 
+def edition_from_url(url: str | None) -> str:
+    """Deterministic edition resolution from the driver URL.
+
+    ``?db=`` pinning is an Enterprise-only feature, so a URL carrying a
+    ``?db=`` query parameter can only be an Enterprise install; any other
+    URL (or no URL) resolves to ``"community"`` — the safe default, since
+    the channel-scope guard is stricter than the ``?db=`` guard.
+    """
+    if url and "?db=" in url:
+        return "enterprise"
+    return "community"
+
+
+def isolation_configured(config: dict | None) -> bool:
+    """True when tenant isolation is configured on this install.
+
+    The FR-7 guard is wired into production call sites, but it only
+    activates when the install declares an isolation posture — one of:
+
+    - ``neo4j.edition`` set explicitly (``community`` / ``enterprise``),
+    - ``neo4j.channel_scope`` set (Community install-wide scope), or
+    - ``neo4j.tenant_channels`` set (per-tenant scope mapping).
+
+    When none is set, the install is the legacy single-tenant posture and
+    the guard stays dormant (the Qdrant collection boundary is the only
+    isolation — the ADR-010 soft-guard caveat).
+    """
+    if not config:
+        return False
+    from digital_twins.config.schema import get
+    if get(config, "neo4j.edition"):
+        return True
+    if get(config, "neo4j.channel_scope"):
+        return True
+    if get(config, "neo4j.tenant_channels"):
+        return True
+    return False
+
+
+def normalize_scope(channel_scope) -> list:
+    """Normalize a channel scope (str / list / None) to a list of channels.
+
+    A bare string is treated as a single channel; ``None`` normalizes to
+    an empty list (which the Community guard rejects on a tenant install).
+    """
+    if channel_scope is None:
+        return []
+    if isinstance(channel_scope, str):
+        return [channel_scope] if channel_scope else []
+    if isinstance(channel_scope, (list, tuple)):
+        return [str(c) for c in channel_scope if c]
+    return [str(channel_scope)]
+
+
+def require_channel_scope(caller: str, channel_scope) -> list:
+    """Community enforcement helper: reject a tenant-scoped query without scope.
+
+    Returns the normalized scope list when a non-empty scope is present;
+    raises :class:`ConfigError` when the scope is missing or empty — a
+    tenant-scoped query that carries no channel scope cannot be isolated
+    on Community edition (spec 025 T5: reject).
+    """
+    scope = normalize_scope(channel_scope)
+    if not scope:
+        raise ConfigError(
+            f"FR-7 guard ({caller}): tenant-scoped query carries no "
+            f"channel scope. On Community edition, ?db= pinning is not "
+            f"available; isolation is achieved via channel partitioning, "
+            f"so every tenant-scoped graph query must carry a resolved "
+            f"channel scope (neo4j.tenant_channels mapping or "
+            f"neo4j.channel_scope). Rejecting the unscoped query.")
+    return scope
+
+
 def detect_edition(driver: Any) -> str:
     """Detect the Neo4j edition from the driver.
 
@@ -170,20 +244,28 @@ def _guard_community_channel_scope(
     - channel_scope is not provided (neither param nor config)
     - channel_scope is empty or None
     """
-    # Resolve channel_scope: explicit param > config
+    # Resolve channel_scope: explicit param > config install-wide scope.
+    # A configured per-tenant mapping (neo4j.tenant_channels) also counts
+    # as "scope configured" at driver-construction time — the concrete
+    # per-tenant scope is resolved at call time by
+    # tenant_service.resolve_channel_scope and enforced on the queries.
     resolved_scope = channel_scope
-    if resolved_scope is None and config:
+    if not resolved_scope and config:
         from digital_twins.config.schema import get
         resolved_scope = get(config, "neo4j.channel_scope")
+    if not resolved_scope and config:
+        from digital_twins.config.schema import get
+        resolved_scope = get(config, "neo4j.tenant_channels")
 
     if not resolved_scope:
         raise ConfigError(
             f"FR-7 guard ({caller}): Community edition requires "
-            f"channel_scope for tenant isolation. Set "
-            f"KB_NEO4J__CHANNEL_SCOPE or pass channel_scope= to the "
-            f"guard. On Community, ?db= pinning is not available; "
-            f"isolation is achieved via channel partitioning within "
-            f"the default neo4j database.")
+            f"channel scope for tenant isolation. Set "
+            f"KB_NEO4J__CHANNEL_SCOPE or KB_NEO4J__TENANT_CHANNELS (the "
+            f"per-tenant mapping) or pass channel_scope= to the guard. "
+            f"On Community, ?db= pinning is not available; isolation is "
+            f"achieved via channel partitioning within the default neo4j "
+            f"database.")
 
     # Log the scope being enforced (useful for debugging)
     logger.debug(
