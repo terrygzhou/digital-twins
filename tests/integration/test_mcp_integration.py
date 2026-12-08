@@ -187,12 +187,14 @@ def test_sc001_fresh_client_gets_full_tool_list(db):
     expected_stubs = {"kb_search", "kb_chat", "kb_ingest", "kb_health"}
     expected_ingest_folder = {"kb_ingest_folder"}
     expected_heal = {"kb_extraction_heal"}  # 019b/020: targeted heal tool
+    expected_research = {"research_run"}  # 028: deep-research tool
     assert registry_names == (
-        expected_real | expected_stubs | expected_ingest_folder | expected_heal
+        expected_real | expected_stubs | expected_ingest_folder |
+        expected_heal | expected_research
     ), (
-        f"registry must have exactly 12 tools "
-        f"(6 real + 4 stubs + 1 ingest_folder + 1 extraction_heal), "
-        f"got {sorted(registry_names)}"
+        f"registry must have exactly 13 tools "
+        f"(6 real + 4 stubs + 1 ingest_folder + 1 extraction_heal "
+        f"+ 1 research_run), got {sorted(registry_names)}"
     )
 
     # kb_schedule_list on an empty DB → ok, empty list.

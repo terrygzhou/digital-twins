@@ -456,7 +456,7 @@ def test_http_build_handler_cls_threads_explicit_config(db, monkeypatch):
 # ``load()`` call.
 # ---------------------------------------------------------------------------
 
-def _serve_mcp_invoke(monkeypatch, transport, captured):
+def _serve_mcp_invoke(monkeypatch, transport, captured, tmp_path):
     """Invoke cli.serve_mcp with the given transport; capture the config
     kwarg passed to the transport's main(). Return the captured config."""
     from click.testing import CliRunner
@@ -469,7 +469,17 @@ def _serve_mcp_invoke(monkeypatch, transport, captured):
     # with the keys serve_mcp actually reads (state_dir, mcp.port,
     # mcp.service_account_email) so the CLI path past connect/migrate
     # succeeds before reaching the (monkeypatched) transport main.
-    sentinel_cfg = {"state_dir": "/tmp/cli-cfg",
+    #
+    # The state dir is per-test (EYWA-111). It used to hardcode the
+    # machine-global ``/tmp/cli-cfg``: on any host where that path already
+    # existed but was not writable by the test user, the CLI group
+    # callback's ``pre_command`` migration hook died with
+    # ``sqlite3.OperationalError: unable to open database file`` and the
+    # suite went red. ``tmp_path`` keeps the whole CLI path hermetic on
+    # every host, matching the KB_STATE_DIR isolation pattern the other
+    # CLI tests use.
+    state_dir = tmp_path / "cli-cfg"
+    sentinel_cfg = {"state_dir": str(state_dir),
                     "mcp": {"port": 8770,
                             "service_account_email": "system"},
                     "sources": {"hermes": {"enabled": True}}}
@@ -500,11 +510,12 @@ def _serve_mcp_invoke(monkeypatch, transport, captured):
     return res, sentinel_cfg
 
 
-def test_serve_mcp_stdio_passes_loaded_cfg(monkeypatch):
+def test_serve_mcp_stdio_passes_loaded_cfg(monkeypatch, tmp_path):
     """cli.serve_mcp --transport stdio passes its loaded cfg into
     stdio.main(config=cfg) — the SAME dict, no second load."""
     captured = []
-    res, sentinel_cfg = _serve_mcp_invoke(monkeypatch, "stdio", captured)
+    res, sentinel_cfg = _serve_mcp_invoke(monkeypatch, "stdio", captured,
+                                          tmp_path)
     assert res.exit_code == 0, res.output
     assert len(captured) == 1
     kind, config = captured[0]
@@ -512,14 +523,59 @@ def test_serve_mcp_stdio_passes_loaded_cfg(monkeypatch):
     assert config is sentinel_cfg  # identity, not equality
 
 
-def test_serve_mcp_http_passes_loaded_cfg(monkeypatch):
+def test_serve_mcp_http_passes_loaded_cfg(monkeypatch, tmp_path):
     """cli.serve_mcp --transport http passes its loaded cfg into
     mcp_http.main(config=cfg, ...) — the SAME dict, no second load."""
     captured = []
-    res, sentinel_cfg = _serve_mcp_invoke(monkeypatch, "http", captured)
+    res, sentinel_cfg = _serve_mcp_invoke(monkeypatch, "http", captured,
+                                          tmp_path)
     assert res.exit_code == 0, res.output
     assert len(captured) == 1
     kind, config, port = captured[0]
     assert kind == "http"
     assert config is sentinel_cfg  # identity, not equality
     assert port is not None
+
+
+def test_serve_mcp_fresh_install_creates_missing_state_dir(tmp_path,
+                                                           monkeypatch):
+    """Regression (EYWA-111): the serve-mcp CLI path works on a fresh
+    install — a configured state dir that does not exist yet is created,
+    migrated, and the CLI exits 0 — without depending on machine-global
+    state.
+
+    The T004 tests above used to hardcode ``/tmp/cli-cfg`` as the sentinel
+    config's state dir; on a host where that path already existed but was
+    not writable, the CLI group callback's ``pre_command`` migration hook
+    died with ``sqlite3.OperationalError: unable to open database file``.
+    This test pins the fresh-install contract with a per-test dir.
+    """
+    from click.testing import CliRunner
+    from digital_twins.cli import cli as cli_group
+    import digital_twins.config.loader as loader
+    import digital_twins.cli as cli_mod
+    from digital_twins.mcp import stdio as stdio_mod
+
+    state_dir = tmp_path / "fresh-state"
+    assert not state_dir.exists(), "precondition: fresh install"
+    sentinel_cfg = {"state_dir": str(state_dir),
+                    "mcp": {"port": 8770,
+                            "service_account_email": "system"},
+                    "sources": {"hermes": {"enabled": True}}}
+    monkeypatch.setattr(loader, "load", lambda *a, **kw: sentinel_cfg,
+                        raising=False)
+    monkeypatch.setattr(cli_mod, "load", lambda: sentinel_cfg,
+                        raising=False)
+    captured = []
+    monkeypatch.setattr(
+        stdio_mod, "main",
+        lambda db_, service_account_email="system", config=None:
+            captured.append(config),
+        raising=False)
+
+    res = CliRunner().invoke(cli_group,
+                             ["serve-mcp", "--transport", "stdio"])
+    assert res.exit_code == 0, res.output
+    assert captured == [sentinel_cfg]
+    # The state DB was created inside the (previously missing) state dir.
+    assert state_db_path(state_dir).is_file()
