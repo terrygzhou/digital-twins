@@ -440,8 +440,9 @@ def test_cli_migrate_s4_invokes_migrate_s4(monkeypatch):
     monkeypatch.setattr(
         "digital_twins.cli._cli_resolve_neo4j_driver", fake_driver)
 
-    def fake_migrate(driver, dry_run=False):
-        calls.append(("migrate", dry_run))
+    def fake_migrate(driver, dry_run=False, tenant_install=False,
+                     config=None):
+        calls.append(("migrate", dry_run, tenant_install))
         return {"dry_run": dry_run,
                 "would_delete": {"KbItem": 0, "KbChunk": 0},
                 "deleted": {"KbItem": 0, "KbChunk": 0}}
@@ -451,7 +452,7 @@ def test_cli_migrate_s4_invokes_migrate_s4(monkeypatch):
     r = runner.invoke(cli, ["migrate", "s4", "--dry-run"])
     assert r.exit_code == 0, r.output
     assert "driver" in [c[0] for c in calls]
-    assert ("migrate", True) in calls
+    assert ("migrate", True, False) in calls
     assert "would delete" in r.output
 
 

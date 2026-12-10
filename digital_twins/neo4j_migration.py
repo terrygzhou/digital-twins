@@ -20,7 +20,9 @@ _LEGACY_LABELS = ("KbItem", "KbChunk")
 
 
 def migrate_s4(driver: Any, dry_run: bool = False,
-               tenant_install: bool = False) -> dict:
+               tenant_install: bool = False,
+               config: dict | None = None,
+               channel_scope: str | None = None) -> dict:
     """Remove legacy ``:KbItem`` / ``:KbChunk`` nodes.
 
     *dry_run*: run count queries only — no mutation — and report the
@@ -60,9 +62,10 @@ def migrate_s4(driver: Any, dry_run: bool = False,
     result: dict = {"dry_run": dry_run}
 
     # FR-7 runtime guard: when the caller declares this is a tenant
-    # install, verify the driver URL carries a ?db= pin.
+    # install, verify the tenant isolation mechanism (edition-conditional).
     if tenant_install:
-        _guard_db_pin(driver, "migrate_s4")
+        _guard_db_pin(driver, "migrate_s4",
+                      config=config, channel_scope=channel_scope)
 
     counts: dict[str, int] = {}
     with driver.session() as s:
@@ -79,75 +82,18 @@ def migrate_s4(driver: Any, dry_run: bool = False,
     return result
 
 
-def _guard_db_pin(driver: Any, caller: str) -> None:
-    """FR-7 guard helper: verify the driver's URL carries a ``?db=`` pin.
+def _guard_db_pin(driver: Any, caller: str, config: dict | None = None,
+                  channel_scope: str | None = None) -> None:
+    """FR-7 guard helper: edition-conditional tenant isolation guard.
 
-    Extracts the URL from the driver's constructor arguments (the
-    ``neo4j`` driver stores it as ``driver._address`` or in the
-    constructor's recorded args).  If no URL is accessible, or the URL
-    is missing a ``?db=`` query parameter, a
-    :class:`~digital_twins.config.schema.ConfigError` is raised.
+    Delegates to :func:`digital_twins.guard.guard_tenant_isolation`:
+    - Enterprise: verifies driver URL carries ``?db=<slug>`` pin.
+    - Community: verifies channel scope is present (Community has no
+      multi-DB support; ``?db=`` is Enterprise-only).
 
-    This mirrors :func:`digital_twins.scheduler.loop.build_neo4j_driver`'s
-    Enterprise guard (plan D6).
+    Raises :class:`~digital_twins.config.schema.ConfigError` when the
+    required isolation mechanism is missing.
     """
-    from urllib.parse import urlparse, parse_qs
-
-    from digital_twins.config import ConfigError
-
-    # neo4j driver instances expose the URL in several ways depending
-    # on the version: ``driver._address`` (older), or the recorded
-    # constructor arg.  Try both.
-    url: str | None = None
-    addr = getattr(driver, "_address", None)
-    if addr:
-        # _address is a (host, port) tuple on some versions; if it's
-        # a string, use it directly.
-        if isinstance(addr, str):
-            url = addr
-        else:
-            # Reconstruct a plausible URL from (host, port).
-            host, port = addr
-            url = f"bolt://{host}:{port}"
-    else:
-        # Fall back to the driver's ``_config`` if present.
-        config = getattr(driver, "_config", None)
-        if config is not None:
-            # Some neo4j versions store the address in _config.
-            import dataclasses
-            if dataclasses.is_dataclass(config):
-                fields = {f.name: getattr(config, f.name)
-                          for f in dataclasses.fields(config)}
-                host = fields.get("address", ("localhost", 7687))
-                if isinstance(host, tuple):
-                    host, port = host
-                    url = f"bolt://{host}:{port}"
-                else:
-                    url = str(host)
-
-    if not url:
-        logger.warning(
-            "%s: could not extract driver URL for FR-7 pin check; "
-            "assuming un-pinned — raise ConfigError only on explicit "
-            "tenant_install=True", caller,
-        )
-        # We cannot verify, so we let the caller decide. If
-        # tenant_install=True, we must still guard.
-        if caller != "migrate_s4":
-            return
-        # On the tenant_install path we are being strict:
-        raise ConfigError(
-            "FR-7 guard: driver URL not accessible; cannot verify "
-            "?db= pin on a tenant install. Rebuild the driver via "
-            "build_neo4j_driver() which carries the pin from config.")
-
-    parsed = urlparse(url)
-    qs = parse_qs(parsed.query)
-    if not qs.get("db"):
-        raise ConfigError(
-            f"FR-7 guard ({caller}): driver URL {url!r} has no ?db= "
-            f"query parameter. On a tenant install, KB_NEO4J__URL "
-            f"must carry the ?db=<tenant> pin, or the query will "
-            f"silently fall through to the server default. Rebuild "
-            f"the driver via build_neo4j_driver() which carries the "
-            f"pin from config.")
+    from digital_twins.guard import guard_tenant_isolation
+    guard_tenant_isolation(
+        driver, caller=caller, config=config, channel_scope=channel_scope)

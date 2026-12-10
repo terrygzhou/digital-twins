@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 from digital_twins.ingest import graph_query
+from digital_twins.config import ConfigError
 from tests.conftest import StubNeo4j
 
 
@@ -53,3 +54,89 @@ def test_provenance_returns_none_on_empty():
     fake = StubNeo4j()
     fake.stub_rows = []
     assert graph_query.provenance(fake, "a") is None
+
+
+# --- FR-7 guard tests (EYWA-110: Community channel-scope guard) --------------
+
+class TestFr7GuardGraphQuery:
+    """Tests for the edition-conditional FR-7 guard in graph_query."""
+
+    def test_expand_relatives_enterprise_with_db_pin_passes(self):
+        """Enterprise: driver with ?db= pin passes the guard."""
+        fake = StubNeo4j()
+        fake._address = "bolt://host:7687?db=kb-pk"
+        # Should not raise
+        graph_query.expand_relatives(
+            fake, "a", tenant_install=True,
+            config={"neo4j": {"edition": "enterprise"}})
+
+    def test_expand_relatives_enterprise_without_db_pin_fails(self):
+        """Enterprise: driver without ?db= pin fails the guard."""
+        fake = StubNeo4j()
+        fake._address = "bolt://host:7687"
+        with pytest.raises(ConfigError, match="\\?db=|db="):
+            graph_query.expand_relatives(
+                fake, "a", tenant_install=True,
+                config={"neo4j": {"edition": "enterprise"}})
+
+    def test_expand_relatives_community_with_channel_scope_passes(self):
+        """Community: with channel_scope configured, guard passes."""
+        fake = StubNeo4j()
+        fake._address = "bolt://host:7687"
+        # Should not raise
+        graph_query.expand_relatives(
+            fake, "a", tenant_install=True,
+            config={"neo4j": {"edition": "community",
+                              "channel_scope": "kb-pk"}})
+
+    def test_expand_relatives_community_without_channel_scope_fails(self):
+        """Community: without channel_scope, guard fails."""
+        fake = StubNeo4j()
+        fake._address = "bolt://host:7687"
+        with pytest.raises(ConfigError, match="channel_scope|channel"):
+            graph_query.expand_relatives(
+                fake, "a", tenant_install=True,
+                config={"neo4j": {"edition": "community"}})
+
+    def test_provenance_enterprise_with_db_pin_passes(self):
+        """Enterprise: driver with ?db= pin passes the guard."""
+        fake = StubNeo4j()
+        fake._address = "bolt://host:7687?db=kb-pk"
+        fake.stub_rows = [{"item_id": "a", "channel": "fs", "content_hash": "h"}]
+        # Should not raise
+        result = graph_query.provenance(
+            fake, "a", tenant_install=True,
+            config={"neo4j": {"edition": "enterprise"}})
+        assert result is not None
+
+    def test_provenance_community_with_channel_scope_passes(self):
+        """Community: with channel_scope configured, guard passes."""
+        fake = StubNeo4j()
+        fake._address = "bolt://host:7687"
+        fake.stub_rows = [{"item_id": "a", "channel": "fs", "content_hash": "h"}]
+        # Should not raise
+        result = graph_query.provenance(
+            fake, "a", tenant_install=True,
+            config={"neo4j": {"edition": "community",
+                              "channel_scope": "kb-pk"}})
+        assert result is not None
+
+    def test_provenance_community_without_channel_scope_fails(self):
+        """Community: without channel_scope, guard fails."""
+        fake = StubNeo4j()
+        fake._address = "bolt://host:7687"
+        with pytest.raises(ConfigError, match="channel_scope|channel"):
+            graph_query.provenance(
+                fake, "a", tenant_install=True,
+                config={"neo4j": {"edition": "community"}})
+
+    def test_guard_not_triggered_when_tenant_install_false(self):
+        """When tenant_install=False, the guard is not invoked."""
+        fake = StubNeo4j()
+        fake._address = "bolt://host:7687"  # No ?db= pin
+        fake.stub_rows = []
+        # Should not raise even without edition/channel_scope config
+        result = graph_query.provenance(
+            fake, "a", tenant_install=False,
+            config={"neo4j": {"edition": "community"}})
+        assert result is None

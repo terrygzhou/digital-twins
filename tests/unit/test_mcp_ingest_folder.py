@@ -117,7 +117,8 @@ def test_happy_path_injects_one_shot_source(tmp_path, monkeypatch):
     def fake_run_pipeline(cfg, db, qdrant, embedder=None, neo4j=None,
                           source_names=None, max_items=None, dry_run=False,
                           trigger="manual", scheduled_by="system",
-                          owner=None, injected_sources=None):
+                          owner=None, injected_sources=None,
+                          channel_scope=None):
         captured["source_names"] = source_names
         captured["injected"] = injected_sources
         captured["trigger"] = trigger
@@ -150,7 +151,8 @@ def test_defaults_source_folder_and_recursive(tmp_path, monkeypatch):
     def fake_run_pipeline(cfg, db, qdrant, embedder=None, neo4j=None,
                           source_names=None, max_items=None, dry_run=False,
                           trigger="manual", scheduled_by="system",
-                          owner=None, injected_sources=None):
+                          owner=None, injected_sources=None,
+                          channel_scope=None):
         captured["injected"] = injected_sources
         return _run_summary()
 

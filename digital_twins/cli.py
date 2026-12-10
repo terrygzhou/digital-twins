@@ -191,7 +191,14 @@ def s4(dry_run: bool) -> None:
             err=True)
         raise SystemExit(1)
     from digital_twins.neo4j_migration import migrate_s4
-    res = migrate_s4(driver, dry_run=dry_run)
+    from digital_twins.guard import isolation_configured
+    # 025 T5 (EYWA-110): the migration is a tenant-partitioned operation
+    # under an isolation posture — the FR-7 guard verifies the isolation
+    # mechanism (Enterprise ?db= pin / Community channel scope) before
+    # any destructive legacy-label cleanup runs.
+    res = migrate_s4(driver, dry_run=dry_run,
+                     tenant_install=isolation_configured(cfg),
+                     config=cfg)
     if dry_run:
         click.echo(f"would delete (dry run): "
                    f"{res['would_delete']['KbItem']} :KbItem, "
@@ -436,13 +443,28 @@ def run(source_names: tuple, max_items: int, dry_run: bool,
         # resolves to None (Qdrant-only fallback) when unconfigured.
         neo4j_driver = None if dry_run else _cli_resolve_neo4j_driver(cfg)
 
+        # 025 T5 (EYWA-110): tenant-scoped graph writes on the CLI
+        # surface — under an isolation posture resolve the INSTALL
+        # tenant's channel scope (the CLI runs as the install operator).
+        # None = no isolation configured (write stays unscoped); [] =
+        # fail-closed (the install has no mapping entry -> every
+        # channel write is rejected).
+        channel_scope = None
+        from digital_twins.guard import isolation_configured
+        if isolation_configured(cfg) and not dry_run:
+            from digital_twins.tenant_service import resolve_channel_scope
+            channel_scope = resolve_channel_scope(
+                db, 1, cfg,
+                channels=list((cfg.get("sources") or {}).keys()))
+
         try:
             summary = run_pipeline(
                 cfg, db, qdrant, embedder, neo4j_driver,
                 source_names=list(source_names) or None,
                 max_items=max_items, dry_run=dry_run,
                 trigger=trigger, scheduled_by=scheduled_by,
-                owner=run_owner)
+                owner=run_owner,
+                channel_scope=channel_scope)
         except PrerequisiteError as exc:
             click.echo(f"fail-fast: {exc}", err=True)
             raise SystemExit(2)
@@ -470,10 +492,17 @@ def run(source_names: tuple, max_items: int, dry_run: bool,
 
 
 def _cli_resolve_neo4j_driver(cfg):
-    """Resolve the Neo4j driver for the CLI `run` surface (S4 task 3.3).
+    """Resolve the Neo4j driver for the CLI `run` / `migrate` surfaces.
 
     Returns None (Qdrant-only fallback) when the knobs are unconfigured
     or construction fails — logged, not fatal.
+
+    025 T5 (EYWA-110): when the install declares an isolation posture,
+    the driver is built with ``tenant_install=True`` so the FR-7 guard
+    fires (Enterprise: ``?db=`` pin; Community: channel scope
+    configured). Under an isolation posture a construction failure is a
+    misconfiguration, not a transient condition — it propagates instead
+    of silently degrading to Qdrant-only.
     """
     import logging
     url = get(cfg, "neo4j.url")
@@ -481,13 +510,17 @@ def _cli_resolve_neo4j_driver(cfg):
     password = get(cfg, "neo4j.password")
     if not (url and user and password):
         return None
+    from digital_twins.guard import isolation_configured
+    isolated = isolation_configured(cfg)
     try:
         from digital_twins.scheduler.loop import build_neo4j_driver
-        return build_neo4j_driver(cfg)
-    except Exception as exc:
+        return build_neo4j_driver(cfg, tenant_install=isolated)
+    except Exception:
+        if isolated:
+            raise
         logging.warning(
-            "run: Neo4j driver construction failed (%s) — proceeding "
-            "Qdrant-only (no graph writes)", exc)
+            "run: Neo4j driver construction failed — proceeding "
+            "Qdrant-only (no graph writes)", exc_info=True)
         return None
 
 

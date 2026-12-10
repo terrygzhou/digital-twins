@@ -297,6 +297,86 @@ def resolve_caller_stores(ctx) -> tuple[str, str]:
 
 
 # ---------------------------------------------------------------------------
+# 025 T5 (EYWA-110): per-tenant Community channel-scope resolution
+# ---------------------------------------------------------------------------
+
+def _parse_tenant_channels(raw) -> dict:
+    """Parse the ``neo4j.tenant_channels`` JSON knob (tolerant).
+
+    Returns the mapping ``{tenant-slug: [channel-or-prefix*, ...]}``.
+    Malformed JSON (or a non-object payload) parses to an empty mapping —
+    an isolation-configured install with a broken mapping then resolves
+    every tenant to an empty scope, which the FR-7 guard rejects
+    (fail-closed, never silently unscoped).
+    """
+    import json
+    if not raw:
+        return {}
+    try:
+        mapping = json.loads(raw) if isinstance(raw, str) else raw
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(mapping, dict):
+        return {}
+    return mapping
+
+
+def resolve_channel_scope(conn: sqlite3.Connection,
+                          tenant_id: int,
+                          config: dict | None = None,
+                          channels: list | None = None) -> list | None:
+    """Resolve the tenant's Community channel scope at call time (025 T5).
+
+    A single install-wide ``neo4j.channel_scope`` cannot represent a
+    shared multi-tenant box (e.g. kb-pk + keyva on one Community Neo4j),
+    so the scope is resolved per tenant at call time from the
+    ``neo4j.tenant_channels`` mapping — a JSON object keyed by tenant
+    slug: ``{"kb-pk": ["fs", "personal"], "keyva": ["keyva*", "fs"]}``.
+    ``prefix*`` entries expand against the configured ``channels`` (the
+    install's source names); bare entries are literal channels.
+
+    Returns:
+        - ``None`` — the tenant id has no row (unknown tenant; the
+          tenant-store gate rejects such callers before the graph path,
+          so this is a defense-in-depth return, not a scope).
+        - ``[]`` — a provisioned tenant with NO mapping entry: an
+          isolation-configured install must reject it (fail-closed).
+        - a non-empty ``list`` — the tenant's resolved channel scope.
+
+    The caller decides activation: the FR-7 guard is wired only when
+    ``guard.isolation_configured(config)`` is True; ``None`` means the
+    guard does not apply (guard off), ``[]`` means a tenant-scoped query
+    without scope (the guard rejects).
+    """
+    row = conn.execute(
+        "SELECT slug FROM tenants WHERE id=?", (tenant_id,)).fetchone()
+    if row is None:
+        return None
+    slug = row[0]
+    raw = None
+    if config is not None:
+        from digital_twins.config.schema import get
+        raw = get(config, "neo4j.tenant_channels")
+    mapping = _parse_tenant_channels(raw)
+    patterns = mapping.get(slug)
+    if not patterns:
+        # Isolation configured but this tenant has no scope entry:
+        # fail-closed (the guard rejects the unscoped query).
+        return []
+    scope: list = []
+    known = list(channels or [])
+    for pat in patterns:
+        if not isinstance(pat, str) or not pat:
+            continue
+        if pat.endswith("*"):
+            prefix = pat[:-1]
+            scope.extend(c for c in known if c.startswith(prefix))
+        else:
+            scope.append(pat)
+    return scope
+
+
+# ---------------------------------------------------------------------------
 # provisioning (T007)
 # ---------------------------------------------------------------------------
 

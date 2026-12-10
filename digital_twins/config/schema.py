@@ -24,6 +24,20 @@ DEFAULTS: dict = {
     "neo4j.url": None,
     "neo4j.user": None,
     "neo4j.password": None,
+    # 025 T5: Neo4j edition posture — "community" (default, channel-scope
+    # guard) or "enterprise" (?db= pin guard). Auto-detected at runtime
+    # when unset; explicit setting overrides detection.
+    "neo4j.edition": None,
+    # 025 T5: tenant channel scope on Community edition. When set, the
+    # FR-7 guard verifies this channel scope is present in tenant-scoped
+    # queries (Community has no ?db= multi-DB support).
+    "neo4j.channel_scope": None,
+    # 025 T5 (EYWA-110): per-tenant channel scope mapping for Community
+    # edition, as JSON: {"<tenant-slug>": ["<channel>", "<prefix>*"]}.
+    # Resolved per tenant at call time (tenant_service.resolve_channel_scope)
+    # — a single install-wide scope cannot represent a shared multi-tenant
+    # box. "prefix*" entries expand against the configured sources.
+    "neo4j.tenant_channels": None,
     "llm.endpoint": None,
     "llm.model": None,
     "llm.api_key": None,
@@ -64,6 +78,7 @@ DEFAULTS: dict = {
 _ALLOW_EMPTY: frozenset = frozenset({
     "qdrant.url", "qdrant.api_key", "qdrant.collection",
     "neo4j.url", "neo4j.user", "neo4j.password",
+    "neo4j.edition", "neo4j.channel_scope", "neo4j.tenant_channels",
     "llm.endpoint", "llm.model", "llm.api_key",
     "extraction.prompt_version",
     "embedding.endpoint", "embedding.api_key",
