@@ -59,3 +59,46 @@ FR-7 enforcement is **complete** for the following reasons:
 
 The asymmetric contract is working as intended: reads silently fall through to the server-default database,
 while writes can be pinned via `tenant_install=True` + `?db=<slug>` in the URL.
+
+---
+
+## Addendum (2026-12-08, EYWA-110): call-site wiring + Community enforcement
+
+The gap analysis above ("no call site passes `tenant_install=True`") was
+validated as a real NO-GO by QA (2026-12-08T00:34Z) and has been remediated:
+
+1. **Guard activation is now posture-driven, not caller-driven.** Every
+   production driver-construction and graph-read/write call site checks
+   `guard.isolation_configured(config)` (any of `neo4j.edition`,
+   `neo4j.channel_scope`, `neo4j.tenant_channels` set) and builds with
+   `tenant_install=True` when an isolation posture is declared:
+   - `scheduler/loop.py::_resolve_neo4j_driver` (tick + fire paths)
+   - `cli.py::_cli_resolve_neo4j_driver` (`run`, `migrate s4`)
+   - `mcp/dispatch.py::_resolve_neo4j_driver` (`kb_ingest`),
+     `_attach_graph_expansion` (`kb_search` expansion)
+   - `web/app.py` ingest driver resolver + `_attach_graph_expansion`
+2. **Under an isolation posture, construction failures propagate** instead
+   of silently degrading to Qdrant-only (a missing pin/scope is misconfig,
+   not a transient condition).
+3. **Community enforcement is now IN the query.** `graph_query` ships
+   scoped templates (`EXPAND_RELATIVES_SCOPED` / `PROVENANCE_SCOPED`,
+   `WHERE ... channel IN $channels`); a tenant-scoped Community read with
+   no resolved scope is rejected (`ConfigError`, fail-fast), and an
+   out-of-scope `item_id` matches nothing. Enterprise keeps the `?db=` pin
+   and unscoped templates (the database is the boundary).
+4. **Scope is per-tenant at call time.** `tenant_service.resolve_channel_scope`
+   resolves the caller tenant's channels from `neo4j.tenant_channels`
+   (JSON `{slug: [channel | "prefix*"]}`); a provisioned tenant without a
+   mapping entry resolves to `[]` → every scoped query/write is rejected
+   (fail-closed, never silently unscoped).
+5. **Write paths are scope-threaded.** `run_pipeline(..., channel_scope=)`
+   → `_upsert_graph` rejects an out-of-scope channel before any node is
+   touched. Wired: MCP `kb_ingest` / `kb_ingest_folder` /
+   `kb_schedule_run`, web `/api/ingest/run`, CLI `run`, scheduler fire.
+6. **Legacy posture unchanged.** With no isolation knobs configured the
+   guard stays dormant (Qdrant-only boundary, ADR-010 soft-guard caveat).
+
+Tests: `tests/unit/test_guard.py`, `tests/unit/test_025_fr7_guard.py`,
+`tests/unit/test_graph_query.py`, `tests/unit/test_025_community_enforcement.py`
+(cross-tenant read rejection, scope-less rejection, per-tenant resolution,
+write-side enforcement, call-site activation).

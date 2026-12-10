@@ -486,8 +486,9 @@ def test_resolve_neo4j_driver_configured_returns_driver(
     from digital_twins.scheduler import loop as loop_mod
     sentinel = object()
 
-    def fake_build(cfg):
+    def fake_build(cfg, tenant_install=False):
         fake_build.called = True
+        fake_build.tenant_install = tenant_install
         return sentinel
     fake_build.called = False
     monkeypatch.setattr(loop_mod, "build_neo4j_driver", fake_build)

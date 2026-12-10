@@ -149,6 +149,7 @@ def run_pipeline(
     scheduled_by: str = "system",
     owner: str | None = None,
     injected_sources: dict | None = None,
+    channel_scope: list | None = None,
 ) -> RunSummary:
     """Run one ingestion pass over the enabled (or named) sources.
 
@@ -358,7 +359,8 @@ def run_pipeline(
                 total_points += len(sub_points)
                 if sub_points:
                     if neo4j is not None:
-                        _upsert_graph(neo4j, name, sub_items, item_hash)
+                        _upsert_graph(neo4j, name, sub_items, item_hash,
+                                      channel_scope=channel_scope)
                         _run_extraction(cfg, neo4j, sub_items, item_hash,
                                         run_id, name, db=db)
                     elif sub_idx == 0:
@@ -393,10 +395,18 @@ def run_pipeline(
             source.close()
 
 
-def _upsert_graph(neo4j, channel: str, items, item_hash: dict) -> None:
+def _upsert_graph(neo4j, channel: str, items, item_hash: dict,
+                  channel_scope: list | None = None) -> None:
     """S4 graph write: one ``:SourceItem`` node per item, deduped on the
     join key ``item_id`` (= the source's ``item.key`` — the same value
     written as the Qdrant payload ``item_id``).
+
+    025 T5 (EYWA-110) write-side channel scope: when the caller passes
+    a resolved tenant ``channel_scope`` (non-None), the write is
+    tenant-scoped — a channel OUTSIDE the scope is rejected with
+    ``ConfigError`` (fail-fast: a mis-scoped ingest must never stamp
+    another tenant's channel on the shared Community graph). ``None``
+    keeps the legacy unscoped write (single-tenant posture).
 
     ``MERGE`` makes the write idempotent: re-ingesting the same item
     re-stamps ``channel``/``content_hash`` in place instead of minting
@@ -406,6 +416,15 @@ def _upsert_graph(neo4j, channel: str, items, item_hash: dict) -> None:
     ``content_hash`` is the item-level hash (shared by all chunks),
     computed by the caller and passed in.
     """
+    # 025 T5 (EYWA-110): tenant-scoped write — reject an out-of-scope
+    # channel before any node is stamped (fail-fast, never silent).
+    if channel_scope is not None and channel not in channel_scope:
+        from digital_twins.config import ConfigError
+        raise ConfigError(
+            f"FR-7 guard (_upsert_graph): channel {channel!r} is outside "
+            f"the tenant channel scope {sorted(channel_scope)!r} — "
+            f"rejecting the graph write (Community tenant isolation, "
+            f"spec 025 T5).")
     _ensure_graph_schema(neo4j)
     for item in items:
         _execute_cypher(
