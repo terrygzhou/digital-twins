@@ -111,11 +111,17 @@ usage() {
   # The script text is read from ${BASH_SOURCE[0]} when it is a real file
   # (normal execution and tests).  When the user's whole journey is
   #   curl -fsSL .../install.sh | bash
-  # the script is fed on stdin, $0 is 'bash' and BASH_SOURCE is empty —
-  # in that case there is no file to read and --help falls back to a
-  # short summary instead of failing (no network fetch, no surprise).
+  # the script is fed on stdin, $0 is 'bash' — in that case there is no
+  # file to read and --help falls back to a short summary instead of
+  # failing (no network fetch, no surprise).
+  #
+  # bash >= 5.3 sets BASH_SOURCE[0] to the shell binary itself ($BASH)
+  # when commands are read from stdin, so the readable-file check alone
+  # is not enough: sed/grep over the bash binary makes grep report
+  # "binary file matches" and --help prints nothing (EYWA-110 CI gate).
+  # Exclude the shell binary explicitly.
   local src="${BASH_SOURCE[0]:-}"
-  if [ -n "$src" ] && [ -r "$src" ]; then
+  if [ -n "$src" ] && [ -r "$src" ] && [ "$src" != "$BASH" ]; then
     sed -n "2,/^$/{ p; /^$/q; }" "$src" | grep -E '^#( |$)' | sed 's/^# \{0,2\}//'
   else
     echo "digital-twins installer — non-technical one-liner:"
