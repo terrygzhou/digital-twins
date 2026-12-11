@@ -8,16 +8,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Environment facts
+      - name: Trace the failing scenario
         run: |
-          echo "LANG=${LANG:-unset} LC_ALL=${LC_ALL:-unset}"
-          locale 2>&1 | head -5
-          bash --version | head -1
-          grep --version | head -1
-          which bash
-          echo "--- BASH_SOURCE under bash -s ---"
-          echo 'echo "src=[${BASH_SOURCE[0]:-EMPTY}]"' | bash -s
-          echo "--- reproduce failing scenario (piped stdin, python subprocess) ---"
           python3 - <<'PYEOF'
           import subprocess, os, shutil
           from pathlib import Path
@@ -25,13 +17,16 @@ jobs:
           env = os.environ.copy()
           env.update({"INSTALL_SH_EXEC": "/x", "INSTALL_SH_EXEC_LOG": "/y", "HOME": "/tmp/h"})
           bash = shutil.which("bash") or "/bin/bash"
-          p = subprocess.run([bash, "-s", "--", "--help"], input=script,
+          # xtrace through python's pipe, exactly like the failing test
+          p = subprocess.run([bash, "-x", "-s", "--", "--help"], input=script,
                              capture_output=True, text=True, env=env)
           print("rc:", p.returncode)
-          print("stdout[:120]:", repr(p.stdout[:120]))
-          print("stderr[:300]:", repr(p.stderr[:300]))
-          print("BASH_SOURCE probe:")
-          p2 = subprocess.run([bash, "-s"], input='echo "src=[${BASH_SOURCE[0]:-EMPTY}]"\n',
-                              capture_output=True, text=True, env=env)
-          print(p2.stdout, p2.stderr)
+          print("stdout[:200]:", repr(p.stdout[:200]))
+          # find grep invocations + context in the trace
+          lines = p.stderr.splitlines()
+          for i, l in enumerate(lines):
+              if "grep" in l or "usage" in l or "BASH_SOURCE" in l:
+                  lo, hi = max(0, i-3), min(len(lines), i+4)
+                  print("---- context around line", i, "----")
+                  print("\n".join(lines[lo:hi]))
           PYEOF
