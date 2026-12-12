@@ -33,7 +33,7 @@ jobs:
           # Align the SARIF report run with the gate severity range; without
           # this the action scans ALL severities with exit-code 1 and fails
           # on any LOW/MEDIUM finding (EYWA-211 review evidence).
-          limit-severities-for-sarif: HIGH,CRITICAL
+          limit-severities-for-sarif: "true" # boolean: keep the HIGH/CRITICAL filter on the SARIF run
           trivyignores: .trivyignore
           skip-dirs: node_modules,.venv,dist,build,target
       - name: Upload SARIF to code scanning
