@@ -4,3 +4,8 @@
 #   <CVE-ID>    # <package>@<version> — reason — accepted YYYY-MM-DD — owner
 #
 # Review monthly (Pillar 4 BAU ops). Remove entries once the fix has shipped.
+# Accepted risks (review monthly — Pillar 4 BAU):
+DS-0002  # Dockerfile: reference image runs as root; non-root migration changes
+         # /data volume-write behavior for downstream mounts — needs a reviewed
+         # image change. accepted 2026-12-12 — owner: Chief Engineer (EYWA-211),
+         # pending digital-twins owner review.
