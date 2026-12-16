@@ -2,7 +2,7 @@ name: CI notify (Multica watchdog)
 
 on:
   workflow_run:
-workflows: ["CI", "security"]
+    workflows: ["CI", "security"]
     types: [completed]
 
 jobs:
