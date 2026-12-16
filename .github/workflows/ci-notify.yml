@@ -2,7 +2,7 @@ name: CI notify (Multica watchdog)
 
 on:
   workflow_run:
-    workflows: ["CI", "security"]
+workflows: ["CI", "security"]
     types: [completed]
 
 jobs:
@@ -11,25 +11,27 @@ jobs:
     steps:
       - name: POST result to Multica CI watchdog
         env:
-          WH_URL: ${{{{ secrets.MULTICA_CI_WEBHOOK_URL }}}}
-          REPO: ${{{{ github.event.repository.full_name }}}}
-          WF_NAME: ${{{{ github.event.workflow_run.name }}}}
-          RUN_ID: ${{{{ github.event.workflow_run.id }}}}
-          RUN_URL: ${{{{ github.event.workflow_run.html_url }}}}
-          CONCLUSION: ${{{{ github.event.workflow_run.conclusion }}}}
-          BRANCH: ${{{{ github.event.workflow_run.head_branch }}}}
-          SHA: ${{{{ github.event.workflow_run.head_sha }}}}
-          EVENT: ${{{{ github.event.workflow_run.event }}}}
+          WH_URL: ${{ secrets.MULTICA_CI_WEBHOOK_URL }}
+          REPO: ${{ github.event.repository.full_name }}
+          WF_NAME: ${{ github.event.workflow_run.name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          EVENT: ${{ github.event.workflow_run.event }}
         run: |
           if [ -z "$WH_URL" ]; then
             echo "MULTICA_CI_WEBHOOK_URL secret not set - skipping notify"
             exit 0
           fi
-          RUN_ID=${{RUN_ID:-0}}
-          payload=$(printf '{{"repo":"%s","workflow":"%s","run_id":%s,"run_url":"%s","conclusion":"%s","branch":"%s","sha":"%s","event":"%s"}}' "$REPO" "$WF_NAME" "$RUN_ID" "$RUN_URL" "$CONCLUSION" "$BRANCH" "$SHA" "$EVENT")
-          code=$(curl -sS -o /tmp/resp.json -w '%{{http_code}}' -X POST "$WH_URL" -H 'Content-Type: application/json' -d "$payload" || echo 000)
-          echo "HTTP ${{code}}: $(head -c 200 /tmp/resp.json 2>/dev/null)"
-          # Non-fatal by design: the hourly polling watchdog is the reliable net; this webhook is a best-effort accelerator.
-          if [ "${{code}}" != "200" ]; then
-            echo "::warning::Multica webhook notify returned HTTP ${{code}} - hourly polling covers this"
+          RUN_ID=${RUN_ID:-0}
+          payload=$(printf '{"repo":"%s","workflow":"%s","run_id":%s,"run_url":"%s","conclusion":"%s","branch":"%s","sha":"%s","event":"%s"}' "$REPO" "$WF_NAME" "$RUN_ID" "$RUN_URL" "$CONCLUSION" "$BRANCH" "$SHA" "$EVENT")
+          code=$(curl -sS -o /tmp/resp.json -w '%{http_code}' -X POST "$WH_URL" -H 'Content-Type: application/json' -d "$payload" || echo 000)
+          echo "HTTP $code: $(head -c 200 /tmp/resp.json 2>/dev/null)"
+          # Non-fatal by design: GitHub's cloud runners often hit a Cloudflare challenge
+          # (403 "Just a moment...") on datacenter IPs. The hourly polling watchdog is the
+          # reliable monitoring net; this webhook is a best-effort accelerator.
+          if [ "$code" != "200" ]; then
+            echo "::warning::Multica webhook notify returned HTTP $code (Cloudflare challenge or receiver down) - hourly polling covers this"
           fi
