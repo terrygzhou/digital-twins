@@ -16,7 +16,7 @@ jobs:
   trivy-fs:
     name: trivy-fs
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, pop-os]
     steps:
       - uses: actions/checkout@v4
       - name: Trivy (deps, secrets, IaC) — blocking gate
@@ -45,7 +45,7 @@ jobs:
   gitleaks:
     name: gitleaks
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, pop-os]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,7 +57,7 @@ jobs:
   weekly-report:
     name: weekly-report
     if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, pop-os]
     steps:
       - uses: actions/checkout@v4
       - name: Trivy sweep incl. MEDIUM (non-blocking)
