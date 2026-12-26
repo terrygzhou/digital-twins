@@ -58,7 +58,7 @@
 - **Live environment (verified 2026-11-15):**
   - Qdrant 6333: `personal_kb` (1,506,108 pts — stale hermes-skill artifact, NOT backfill source), `keyva_kb` (29,991 pts — joins keyva tenant with dedup on `item_key`).
   - Qdrant 6335: `digital-twins-kb` (2,298,000 pts), `personal_kb` (4,501,567 pts — the kb-pk backfill source, `item_key`-indexed, HNSW fully built: `indexed_vectors_count` 4,548,941).
-  - Neo4j 7474/7687: shared box `neo4j` (shared, `neo4j/graphrag_terry_2026`), **Community 5.26** — no multi-DB (`SHOW DATABASES` = `neo4j` + `system` only; `CREATE DATABASE` and `?db=` are Enterprise-only). `neo4j-dt` (keyva, `neo4j/dt-neo4j`) 7475/7689.
+  - Neo4j 7474/7687: shared box `neo4j` (shared, `neo4j/graphrag_terry_2026`), **Community 5.26** — no multi-DB (`SHOW DATABASES` = `neo4j` + `system` only; `CREATE DATABASE` and `?db=` are Enterprise-only). `neo4j-dt` (keyva, `neo4j/[REDACTED-ROTATE]`) 7475/7689.
   - Date fields: Qdrant = ISO-8601 UTC strings; Neo4j temporal type out-of-scope (`DateTime`) only on shared box `:Event.last_seen` + `RELATED_TO`/`AT`/`CONTAINS.last_seen`.
 
 - **T5 consequences (Community edition, live box):**
