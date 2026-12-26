@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
+from digital_twins.ingest.extract import extract_text
 from digital_twins.sources.base import Capability, IngestItem, Source
 
 CAPABILITY = Capability(runtime=None, credential=None, prefix="folder:")
@@ -66,7 +67,11 @@ class OneShotFolderSource(Source):
                 continue
             yield IngestItem(
                 key=str(path.relative_to(self.path)),
-                content=path.read_text(encoding="utf-8", errors="replace"),
+                # EYWA-398: document formats (PDF/OOXML/images) go
+                # through the extractor; unknown binaries yield ""
+                # rather than mojibake.  Plain text keeps the legacy
+                # errors="replace" behaviour via extract_text.
+                content=extract_text(path),
                 ts=ts,
                 metadata={
                     "path": str(path),
