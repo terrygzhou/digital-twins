@@ -24,9 +24,15 @@ Status as verified from the agent runtime on 2026-12-27 (no secret values record
   (collection `kb-keyva`) with no API key. Rotating Neo4j and enforcing
   a Qdrant key breaks KeyVA graph/Qdrant access until its env is updated
   and it is recreated (compose labels present, host network,
-  `unless-stopped`). The KeyVA image currently has no Qdrant-key env
-  var — if it does not honor one, the image must be patched before
-  enforcement, or KeyVA must be taken down for the enforcement window.
+  `unless-stopped`). The KeyVA code DOES honor a Qdrant key:
+  `keyva_webapp/services/vector.py` reads the `[graph]` `qdrant_api_key`
+  via `KEYVA_GRAPH_<KEY>` env override (`KEYVA_GRAPH_QDRANT_API_KEY`),
+  and `QdrantClient` is constructed with it when non-empty. But
+  `keyva-webapp/docker-compose.yml` does not pass that variable yet, and
+  the app's `[graph]` section has no value — so the compose file must
+  gain `- KEYVA_GRAPH_QDRANT_API_KEY=${KEYVA_GRAPH_QDRANT_API_KEY:-}`,
+  the var must be set in the app's `.env`, and the container recreated
+  before enforcement, or KeyVA graph/Qdrant access breaks.
 - Reproducibility, corrected: `qdrant` **is** compose-managed — via
   `docker-compose.infra.yml` only (`QDRANT__SERVICE__API_KEY` is defined
   there, not in the base `docker-compose.yml`). Recreate with
@@ -66,14 +72,17 @@ docker exec -e NEW="$NEW_NEO4J_PW" neo4j sh -c \
 #    manually (no compose labels: snapshot its env first with a masked
 #    'docker inspect', names + booleans only).
 
-# 4. Propagate to every consumer, including KeyVA: update
-#    KEYVA_GRAPH_NEO4J_PASSWORD on keyva-webapp-keyva-webapp-1 (and a
-#    Qdrant-key env if the image honors one — otherwise KeyVA breaks on
-#    enforcement) and recreate it; host .env files, OpenBao
-#    secret/data/keyva/qdrant-dt-api-key, kb.local.yml (neo4j password
-#    there is already empty — harmless no-op). Then run
-#    scripts/rotate-eywa-402.sh --finish (set KEYVA_HEALTH_URL to probe
-#    KeyVA) — it verifies Neo4j, Qdrant, digital-twins, and KeyVA, not
+# 4. Propagate to every consumer, including KeyVA: add
+#    KEYVA_GRAPH_QDRANT_API_KEY to keyva-webapp/docker-compose.yml
+#    (its code honors it; the compose file does not pass it yet), set
+#    KEYVA_GRAPH_NEO4J_PASSWORD and KEYVA_GRAPH_QDRANT_API_KEY in the
+#    app's .env, and recreate it:
+#      cd keyva-ontology/keyva-webapp && docker compose up -d --wait keyva-webapp
+#    Then host .env files, OpenBao secret/data/keyva/qdrant-dt-api-key,
+#    kb.local.yml (neo4j password there is already empty — harmless
+#    no-op). Then run scripts/rotate-eywa-402.sh --finish (default
+#    health probe http://127.0.0.1:8092/health) — it verifies Neo4j,
+#    Qdrant, digital-twins, and KeyVA with in-container auth probes, not
 #    Qdrant alone. Only after it passes, reply 'rotated'.
 
 # 5. Only after 1-4 verified: on a full clone of origin/main,

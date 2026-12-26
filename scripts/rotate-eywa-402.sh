@@ -14,11 +14,29 @@
 #   * New values live only in shell variables and in a 0600 local file
 #     (rotate-eywa-402.env, by default). Never commit that file.
 #   * The Neo4j new password is passed via `docker exec -e`, never in argv.
-#   * Re-run guard: if $ENV_FILE already exists the rotate mode refuses to
-#     run — it is the only copy of the new values, and the container env
-#     still holds the OLD Neo4j password, so a second run would fail at
-#     ALTER USER after destroying the only copy. Delete/move the file only
-#     after --finish passes and the values are in your vault.
+#   * Re-run guard (two layers, both before generating anything):
+#       1. if $ENV_FILE already exists, refuse — it is the only copy of
+#          the new values, and the container env still holds the OLD
+#          Neo4j password, so a second run would fail at ALTER USER
+#          after destroying the only copy.
+#       2. if Neo4j already REJECTS the container-env password
+#          (NEO4J_AUTH), refuse — that means rotation already happened.
+#          Delete/move the file only after --finish passes and the
+#          values are in your vault.
+#   * Revert path (printed on any Neo4j failure): the pre-rotation value
+#     still sits in the neo4j container env (NEO4J_AUTH). Re-ALTER the
+#     password back to that env value with `docker exec -e` (never in
+#     argv) — do not recreate neo4j from a stale .env first.
+#   * KeyVA propagation (verified 2026-12-27 against the app code):
+#     keyva-webapp-keyva-webapp-1 shares the live Neo4j password via
+#     KEYVA_GRAPH_NEO4J_PASSWORD and reads Qdrant (collection kb-keyva)
+#     with no key. Its code honors KEYVA_GRAPH_QDRANT_API_KEY
+#     (keyva_webapp/services/vector.py `_graph_cfg("qdrant_api_key")`),
+#     but docker-compose.yml does NOT pass that variable yet — the
+#     compose file must gain
+#       - KEYVA_GRAPH_QDRANT_API_KEY=${KEYVA_GRAPH_QDRANT_API_KEY:-}
+#     before the new key can reach the app. Set both vars in its .env,
+#     recreate via its compose project, then --finish probes it.
 #   * This script does NOT run git filter-repo / force-push. That is gated
 #     on confirmed rotation and is done by the Security & Compliance
 #     Architect after Terry replies "rotated".
@@ -28,10 +46,14 @@ ENV_FILE="${ROTATE_ENV_FILE:-$(pwd)/rotate-eywa-402.env}"
 QDRANT_URL="${QDRANT_URL:-http://127.0.0.1:6333}"
 # personal-kb docker dir (host-side only; override if the checkout moves).
 PERSONAL_KB_DOCKER_DIR="${PERSONAL_KB_DOCKER_DIR:-/home/terry/projects/personal-kb/docker}"
+DT_CONTAINER="${DIGITAL_TWINS_CONTAINER:-digital-twins}"
+KEYVA_CONTAINER="${KEYVA_CONTAINER:-keyva-webapp-keyva-webapp-1}"
+KEYVA_DIR="${KEYVA_DIR:-/home/terry/projects/keyva-ontology/keyva-webapp}"
+KEYVA_HEALTH_URL="${KEYVA_HEALTH_URL:-http://127.0.0.1:8092/health}"
 MODE="rotate"
 
 usage() {
-  sed -n '2,17p' "$0"; echo "Usage: $0 [--qdrant|--finish]"
+  sed -n '2,41p' "$0"; echo "Usage: $0 [--qdrant|--finish]"
 }
 
 case "${1:-}" in
@@ -70,6 +92,38 @@ container_env_matches() {
   return 1
 }
 
+# In-container auth probe: run the Python snippet inside $1 with the
+# rotated values injected via `docker exec -e` (never argv). The snippet
+# must exit 0 only when it actually authenticated and read something
+# back — env-match alone is not authentication.
+auth_probe() { # <container> <label> <python-snippet>
+  if docker exec -e NEW_NEO4J_PW="$NEW_NEO4J_PW" -e NEW_QDRANT_KEY="$NEW_QDRANT_KEY" \
+       "$1" python3 -c "$3" >/dev/null 2>&1; then
+    echo "    OK: $2 authenticated with the rotated values"
+  else
+    echo "ERROR: $2 auth probe failed" >&2
+    return 1
+  fi
+}
+
+# Shared snippet: Neo4j RETURN 1 + Qdrant list_collections, both with the
+# env-injected rotated values (container-local URLs; the host curl checks
+# cannot see a consumer's env).
+CONSUMER_PROBE='
+from neo4j import GraphDatabase
+from qdrant_client import QdrantClient
+import os
+d = GraphDatabase.driver(os.environ.get("KB_NEO4J__URL", "bolt://127.0.0.1:7687"),
+                         auth=("neo4j", os.environ["NEW_NEO4J_PW"]))
+with d.session() as s:
+    assert s.run("RETURN 1 AS ok").single()["ok"] == 1
+d.close()
+q = QdrantClient(url=os.environ.get("KB_QDRANT__URL", "http://127.0.0.1:6333"),
+                 api_key=os.environ["NEW_QDRANT_KEY"], check_compatibility=False)
+assert q.get_collections() is not None
+print("ok")
+'
+
 if [ "$MODE" = "qdrant" ]; then
   load_env_file
   # The API key is defined ONLY in docker-compose.infra.yml (the base
@@ -80,10 +134,34 @@ if [ "$MODE" = "qdrant" ]; then
   command -v docker >/dev/null && docker compose version >/dev/null 2>&1 \
     || { echo "ERROR: docker compose v2 plugin not available" >&2; exit 1; }
   echo "==> Recreating qdrant with the new API key (infra compose file)..."
-  # Value passed via environment, never in argv or echoed.
+  # Persist the key into the compose project .env first: without this a
+  # later `docker compose up` (e.g. `kb bootstrap`) re-reads the empty
+  # default and silently drops enforcement. Written only if the .env is
+  # present; the env-var form below still wins for this recreate.
+  if [ -f "$PERSONAL_KB_DOCKER_DIR/.env" ]; then
+    # Replace the existing line if present, else append. The key is
+    # passed via a shell variable, never interpolated into a script.
+    if grep -q '^QDRANT__SERVICE__API_KEY=' "$PERSONAL_KB_DOCKER_DIR/.env" 2>/dev/null; then
+      KEY="$NEW_QDRANT_KEY" perl -i -pe \
+        'BEGIN { $k = $ENV{KEY} } s/^QDRANT__SERVICE__API_KEY=.*$/QDRANT__SERVICE__API_KEY=$k/' \
+        "$PERSONAL_KB_DOCKER_DIR/.env"
+    else
+      printf 'QDRANT__SERVICE__API_KEY=%s\n' "$NEW_QDRANT_KEY" \
+        >> "$PERSONAL_KB_DOCKER_DIR/.env"
+    fi
+    echo "    OK: QDRANT__SERVICE__API_KEY persisted in $PERSONAL_KB_DOCKER_DIR/.env"
+  else
+    echo "    WARN: $PERSONAL_KB_DOCKER_DIR/.env not found — key only applied" >&2
+    echo "    via this run's environment; set QDRANT__SERVICE__API_KEY in" >&2
+    echo "    your .env before any later compose up, or enforcement lapses." >&2
+  fi
+  # Value passed via environment, never in argv or echoed. Infra file
+  # alone reproduces the running qdrant (verified: `docker compose
+  # --env-file /dev/null -f docker-compose.infra.yml config qdrant`
+  # matches the base file's image/ports/volumes, plus the API key).
   ( cd "$PERSONAL_KB_DOCKER_DIR" \
     && QDRANT__SERVICE__API_KEY="$NEW_QDRANT_KEY" \
-       docker compose -f docker-compose.infra.yml up -d qdrant )
+       docker compose -f docker-compose.infra.yml up -d --wait qdrant )
   echo "==> Verifying Qdrant enforces the new API key..."
   curl -fsS -H "api-key: $NEW_QDRANT_KEY" "$QDRANT_URL/collections" >/dev/null \
     && echo "    OK: authenticated request succeeded" \
@@ -91,21 +169,22 @@ if [ "$MODE" = "qdrant" ]; then
   code="$(curl -s -o /dev/null -w '%{http_code}' "$QDRANT_URL/collections")"
   [ "$code" = "401" ] || { echo "ERROR: unauthenticated Qdrant request returned HTTP $code (expected 401)" >&2; exit 1; }
   echo "    OK: unauthenticated request returned 401"
-  echo "Qdrant done. Next: recreate digital-twins (KB_QDRANT__API_KEY +"
-  echo "KB_NEO4J__PASSWORD) and KeyVA (KEYVA_GRAPH_NEO4J_PASSWORD, plus a"
-  echo "Qdrant-key env if the KeyVA image honors one), then run --finish."
+  echo "Qdrant done. Next: recreate $DT_CONTAINER (KB_QDRANT__API_KEY +"
+  echo "KB_NEO4J__PASSWORD) and $KEYVA_CONTAINER (KEYVA_GRAPH_NEO4J_PASSWORD +"
+  echo "KEYVA_GRAPH_QDRANT_API_KEY — see KeyVA step in the manual list),"
+  echo "then run --finish."
   exit 0
 fi
 
 if [ "$MODE" = "finish" ]; then
   load_env_file
   rc=0
-  echo "==> 1/4 Neo4j accepts the new password..."
+  echo "==> 1/5 Neo4j accepts the new password (cypher-shell, host-side)..."
   docker exec -e NEW="$NEW_NEO4J_PW" neo4j sh -c \
     'cypher-shell -u neo4j -p "$NEW" "RETURN 1 AS ok;"' \
     | grep -q 'ok' && echo "    OK: Neo4j accepts the new password" \
     || { echo "ERROR: Neo4j verification failed" >&2; rc=1; }
-  echo "==> 2/4 Qdrant enforces the new API key..."
+  echo "==> 2/5 Qdrant enforces the new API key..."
   if curl -fsS -H "api-key: $NEW_QDRANT_KEY" "$QDRANT_URL/collections" >/dev/null; then
     echo "    OK: authenticated request succeeded"
   else
@@ -117,12 +196,19 @@ if [ "$MODE" = "finish" ]; then
   else
     echo "ERROR: unauthenticated Qdrant request returned HTTP $code (expected 401)" >&2; rc=1
   fi
-  echo "==> 3/4 digital-twins env matches the rotated values..."
-  container_env_matches digital-twins KB_NEO4J__PASSWORD "$NEW_NEO4J_PW" || rc=1
-  container_env_matches digital-twins KB_QDRANT__API_KEY "$NEW_QDRANT_KEY" || rc=1
-  echo "==> 4/4 KeyVA env matches the rotated Neo4j password..."
-  container_env_matches keyva-webapp-keyva-webapp-1 KEYVA_GRAPH_NEO4J_PASSWORD "$NEW_NEO4J_PW" || rc=1
-  if [ -n "${KEYVA_HEALTH_URL:-}" ]; then
+  echo "==> 3/5 $DT_CONTAINER env matches the rotated values..."
+  container_env_matches "$DT_CONTAINER" KB_NEO4J__PASSWORD "$NEW_NEO4J_PW" || rc=1
+  container_env_matches "$DT_CONTAINER" KB_QDRANT__API_KEY "$NEW_QDRANT_KEY" || rc=1
+  echo "==> 4/5 $KEYVA_CONTAINER env matches the rotated values..."
+  container_env_matches "$KEYVA_CONTAINER" KEYVA_GRAPH_NEO4J_PASSWORD "$NEW_NEO4J_PW" || rc=1
+  container_env_matches "$KEYVA_CONTAINER" KEYVA_GRAPH_QDRANT_API_KEY "$NEW_QDRANT_KEY" || rc=1
+  echo "==> 5/5 In-container auth probes (Neo4j query + Qdrant read)..."
+  # Env match alone does not prove the credential works (wrong collection
+  # name, bad URL, stale singleton). Probe with the rotated values
+  # injected via `docker exec -e` into each consumer's own runtime.
+  auth_probe "$DT_CONTAINER" "$DT_CONTAINER" "$CONSUMER_PROBE" || rc=1
+  auth_probe "$KEYVA_CONTAINER" "$KEYVA_CONTAINER" "$CONSUMER_PROBE" || rc=1
+  if [ -n "$KEYVA_HEALTH_URL" ]; then
     curl -fsS -o /dev/null "$KEYVA_HEALTH_URL" \
       && echo "    OK: KeyVA health probe $KEYVA_HEALTH_URL responded" \
       || { echo "ERROR: KeyVA health probe $KEYVA_HEALTH_URL failed" >&2; rc=1; }
@@ -152,6 +238,23 @@ fi
 
 echo "This will rotate the LIVE Neo4j password and generate a new Qdrant key."
 echo "The current Neo4j password is read from the container env (never printed)."
+
+# Second re-run guard: if Neo4j already REJECTS the container-env
+# password, rotation already happened (the env still holds the old
+# value). Refuse before generating anything. A rejected auth attempt is
+# harmless — it only reads.
+echo "==> Checking Neo4j has not already been rotated..."
+if docker exec neo4j sh -c \
+     'PW="${NEO4J_AUTH#*/}"; cypher-shell -u neo4j -p "$PW" "RETURN 1 AS ok;"' \
+     >/dev/null 2>&1; then
+  echo "    OK: container-env password still authenticates (not yet rotated)"
+else
+  echo "ERROR: Neo4j rejects the container-env password — already rotated?" >&2
+  echo "Do NOT re-run. Run --finish first; only if it fails, revert Neo4j" >&2
+  echo "to the container-env value (see revert path below), then start over." >&2
+  exit 1
+fi
+
 read -r -p "Type 'yes' to continue: " answer
 [ "$answer" = "yes" ] || { echo "Aborted."; exit 1; }
 
@@ -168,10 +271,25 @@ docker exec -e NEW="$NEW_NEO4J_PW" neo4j sh -c \
      "ALTER USER neo4j SET PASSWORD '\''$NEW'\'';"'
 
 echo "==> Verifying Neo4j with the new password..."
-docker exec -e NEW="$NEW_NEO4J_PW" neo4j sh -c \
-  'cypher-shell -u neo4j -p "$NEW" "RETURN 1 AS ok;"' \
-  | grep -q 'ok' && echo "    OK: Neo4j accepts the new password" \
-  || { echo "ERROR: Neo4j verification failed" >&2; exit 1; }
+if docker exec -e NEW="$NEW_NEO4J_PW" neo4j sh -c \
+     'cypher-shell -u neo4j -p "$NEW" "RETURN 1 AS ok;"' \
+     | grep -q 'ok'; then
+  echo "    OK: Neo4j accepts the new password"
+else
+  echo "ERROR: Neo4j verification failed — ROTATION STATE UNKNOWN." >&2
+  cat >&2 <<'REVERT'
+REVERT PATH: the pre-rotation value still sits in the neo4j container
+env (NEO4J_AUTH). Re-ALTER it back (authenticate with the new password
+from $ENV_FILE, value via `docker exec -e` only):
+  docker exec -e NEW="$(grep ^NEW_NEO4J_PW= $ENV_FILE | cut -d= -f2)" \
+    -e OLD="$(docker inspect neo4j --format '{{range .Config.Env}}{{println .}}{{end}}' | sed -n 's/^NEO4J_AUTH=neo4j\///p' | head -n1)" \
+    neo4j sh -c 'cypher-shell -u neo4j -p "$NEW" "ALTER USER neo4j SET PASSWORD '\''$OLD'\'';"'
+(If the new password never took effect, the old one still authenticates
+and the ALTER above is a no-op-safe restore.) Do NOT delete $ENV_FILE
+until the revert is verified — it holds the only copy of the new values.
+REVERT
+  exit 1
+fi
 
 cat <<EOF
 
@@ -188,13 +306,19 @@ Neo4j rotated. STOP here — recreate the consumers host-side, in order:
      masked 'docker inspect' (names + booleans only), then set
      KB_QDRANT__API_KEY=NEW_QDRANT_KEY (new — it had none) and
      KB_NEO4J__PASSWORD=NEW_NEO4J_PW and recreate it.
-  3. KeyVA (keyva-webapp-keyva-webapp-1; compose labels present, host
-     network, unless-stopped): it shares the live Neo4j password via
-     KEYVA_GRAPH_NEO4J_PASSWORD and reads Qdrant at 127.0.0.1:6333 with
-     NO API key today. Update KEYVA_GRAPH_NEO4J_PASSWORD, and if the
-     KeyVA image honors a Qdrant-key env var, set it to NEW_QDRANT_KEY
-     (otherwise Qdrant enforcement breaks KeyVA graph/Qdrant access —
-     patch the image first). Recreate it via its compose project.
+  3. KeyVA ($KEYVA_CONTAINER; compose labels present, host network,
+     unless-stopped, project at $KEYVA_DIR): it shares the live Neo4j
+     password via KEYVA_GRAPH_NEO4J_PASSWORD and reads Qdrant
+     (collection kb-keyva) with NO API key today. Its code DOES honor
+     KEYVA_GRAPH_QDRANT_API_KEY (services/vector.py reads the
+     [graph] qdrant_api_key via KEYVA_GRAPH_<KEY>), but its
+     docker-compose.yml does not pass the variable yet — first add
+       - KEYVA_GRAPH_QDRANT_API_KEY=\${KEYVA_GRAPH_QDRANT_API_KEY:-}
+     to that file, then set both KEYVA_GRAPH_NEO4J_PASSWORD and
+     KEYVA_GRAPH_QDRANT_API_KEY in $KEYVA_DIR/.env and recreate:
+       cd $KEYVA_DIR && docker compose up -d --wait keyva-webapp
+     Verify with --finish (env match + in-container Neo4j/Qdrant auth
+     probe + http://127.0.0.1:8092/health).
   4. Propagate both values to host .env files, OpenBao
      secret/data/keyva/qdrant-dt-api-key, and kb.local.yml (neo4j
      password there is already empty — harmless no-op).
