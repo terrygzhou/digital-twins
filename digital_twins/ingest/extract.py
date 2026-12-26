@@ -15,8 +15,9 @@ document formats the upload feature accepts:
   result is ``""`` so the caller can report no extractable content
   instead of ingesting garbage.
 
-Unknown binary extensions return ``""`` (no extractable content)
-rather than ``errors="replace"`` mojibake.
+Any other extension falls back to the legacy plain-text read
+(``errors="replace"``), preserving ``FsSource`` read semantics for
+non-document files (feature 016 FR-7).
 """
 
 from __future__ import annotations
@@ -53,7 +54,7 @@ def extract_text(path: Path) -> str:
             return _ocr_image(Path(path))
     except (OSError, zipfile.BadZipFile, ET.ParseError, ValueError):
         return ""
-    return ""
+    return Path(path).read_text(encoding="utf-8", errors="replace")
 
 
 # ── OOXML ──────────────────────────────────────────────────────────────

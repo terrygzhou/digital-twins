@@ -112,10 +112,12 @@ def test_plain_text_passthrough(tmp_path):
     assert ex.extract_text(p) == "EYWA398-PLAIN"
 
 
-def test_unsupported_binary_returns_empty_not_garbage(tmp_path):
+def test_unknown_extension_keeps_legacy_text_read(tmp_path):
     p = tmp_path / "a.xyz"
-    p.write_bytes(b"\x00\x01\x02\xff\xfe binary")
-    assert ex.extract_text(p) == ""
+    p.write_bytes(b"hello \xff\xfe binary")
+    text = ex.extract_text(p)
+    assert "hello" in text
+    assert "\ufffd" in text  # legacy errors="replace"
 
 
 def test_image_without_tesseract_returns_empty(tmp_path, monkeypatch):
