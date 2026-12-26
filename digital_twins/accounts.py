@@ -46,6 +46,18 @@ ROLE_CAPS: dict[str, set[str]] = {
         "query_status",
         "view_own_history",
     },
+    # Per-tenant service tokens resolve to this role (mcp/http.py).
+    # Read caps + trigger_run only: ingest/schedule/research tools
+    # share the trigger_run capability, so this grant is broader than
+    # kb_ingest_folder alone (EYWA-400 FR-11, blast radius recorded
+    # in design.md LLD-3). install-admin is deliberately absent —
+    # no code path resolves a caller to it.
+    "tenant-admin": {
+        "sign_in",
+        "query_status",
+        "view_own_history",
+        "trigger_run",
+    },
 }
 
 
