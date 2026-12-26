@@ -6,7 +6,7 @@
 #
 # Generated QDRANT_DT_API_KEY (already registered in openbao at
 # secret/data/keyva/qdrant-dt-api-key under the keyva principal):
-#   REDACTED
+    # [REDACTED-ROTATE: secret removed — see docs/security/sast-security-review-2026-12-27.md F-02]
 
 --- a/docker-compose.local.yml
 +++ b/docker-compose.local.yml
@@ -38,13 +38,13 @@
 --- a/.env
 +++ b/.env
 @@
--NEO4J_PASSWORD_DT=REDACTED
-+NEO4J_PASSWORD_DT=dt-neo4j
+-NEO4J_PASSWORD_DT=[REDACTED-ROTATE]
++NEO4J_PASSWORD_DT=[REDACTED-ROTATE]
 
 +# Q1 (auth-posture-audit §4.1): Qdrant-dt API key. The matching
 +# QDRANT__SERVICE__API_KEY is on the qdrant-dt service in the compose;
 +# the app-side half is KB_QDRANT__API_KEY on the digital-tokens service.
-+QDRANT_DT_API_KEY=REDACTED
++QDRANT_DT_API_KEY=[REDACTED-ROTATE]
 
 # --- kb.local.yml: NO CHANGE NEEDED ---
 # The file has no qdrant: block; the compose env (KB_QDRANT__API_KEY) is the

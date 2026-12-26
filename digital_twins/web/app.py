@@ -105,12 +105,96 @@ _INDEX_PATH = os.path.join(_STATIC_ROOT, "index.html")
 # 003 C-5 / T006: the public credential endpoints, exempt from the bearer
 # gate (contracts/web-api.md — the only /api/* surface reachable without a
 # session token).
+# NOTE (EYWA-402 / F-01): /api/auth/credentials is deliberately NOT exempt.
+# It disclosed the first-admin password to anyone who could reach the web
+# port. It now goes through the bearer gate and requires role == "admin".
 _AUTH_EXEMPT = (
     "/api/auth/signup",
     "/api/auth/signin",
     "/api/auth/signout",
-    "/api/auth/credentials",
 )
+
+# EYWA-402 / F-04: cap JSON request bodies. No legitimate auth/KB payload
+# approaches this; a larger Content-Length is rejected with 413 before any
+# bytes are buffered.
+_MAX_JSON_BODY_BYTES = 1024 * 1024
+
+# EYWA-402 / F-03: in-process sign-in throttling. After N consecutive
+# failures for the same (client IP, email) key, further attempts are
+# rejected with 429 + Retry-After for an exponentially growing window.
+# A successful sign-in clears the key's failure state.
+_SIGNIN_MAX_FAILURES = 5
+_SIGNIN_BASE_BACKOFF_SECONDS = 30.0
+_SIGNIN_MAX_BACKOFF_SECONDS = 3600.0
+# Bound the limiter state so a flood of distinct keys cannot grow it
+# without limit; oldest entries are evicted first.
+_SIGNIN_LIMITER_MAX_KEYS = 10_000
+
+
+class _SigninLimiter:
+    """Thread-safe, in-process per-(IP, email) sign-in failure limiter.
+
+    State lives on the server instance (created in ``WebApp.__init__``),
+    not in module globals, so parallel test servers stay isolated.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._failures: dict[tuple[str, str], tuple[int, float]] = {}
+
+    def retry_after(self, key: tuple[str, str], now: float) -> float:
+        """Seconds the caller must wait, or 0.0 if an attempt is allowed."""
+        with self._lock:
+            entry = self._failures.get(key)
+            if entry is None:
+                return 0.0
+            count, last_failure = entry
+            if count < _SIGNIN_MAX_FAILURES:
+                return 0.0
+            exponent = count - _SIGNIN_MAX_FAILURES
+            backoff = min(
+                _SIGNIN_BASE_BACKOFF_SECONDS * (2 ** exponent),
+                _SIGNIN_MAX_BACKOFF_SECONDS,
+            )
+            remaining = backoff - (now - last_failure)
+            return remaining if remaining > 0 else 0.0
+
+    def record_failure(self, key: tuple[str, str], now: float) -> None:
+        with self._lock:
+            count, _ = self._failures.get(key, (0, now))
+            self._failures[key] = (count + 1, now)
+            if len(self._failures) > _SIGNIN_LIMITER_MAX_KEYS:
+                for stale in list(self._failures)[:len(self._failures)
+                                               - _SIGNIN_LIMITER_MAX_KEYS]:
+                    del self._failures[stale]
+
+    def record_success(self, key: tuple[str, str]) -> None:
+        with self._lock:
+            self._failures.pop(key, None)
+
+
+def _admin_credentials_path(server) -> Path | None:
+    """Path of ``<state_dir>/admin-credentials.txt``, or None if unset."""
+    state_dir = server.config.get("state_dir", "")
+    if not state_dir:
+        return None
+    return Path(state_dir).expanduser() / "admin-credentials.txt"
+
+
+def _remove_admin_credentials_file(server) -> None:
+    """Best-effort deletion of the bootstrap credentials file.
+
+    Called on the first successful sign-in so the plaintext password
+    stops being recoverable via the filesystem / the (now admin-gated)
+    endpoint. A missing file is fine; deletion errors must never fail
+    an otherwise-successful sign-in.
+    """
+    try:
+        path = _admin_credentials_path(server)
+        if path is not None:
+            path.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 _MIME_TYPES = {
     ".html": "text/html",
@@ -279,9 +363,6 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         if path == "/api/auth/signout" and method == "POST":
             self._handle_signout()
             return
-        if path == "/api/auth/credentials" and method == "GET":
-            self._handle_credentials()
-            return
         self._send_json(404, {"error": "not_found", "path": path})
 
     def _dispatch_rest(self, method: str, path: str, query: str,
@@ -321,6 +402,9 @@ class _WebAppHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/config/channels" and method == "POST":
             self._handle_config_channels_post(caller_email)
+            return
+        if path == "/api/auth/credentials" and method == "GET":
+            self._handle_credentials(caller_email)
             return
         # dashboard-left-column: the read-only admin overview routes.
         if path == "/api/dashboard/accounts" and method == "GET":
@@ -380,11 +464,27 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         if not email or not password:
             self._send_json(400, {"error": "email and password required"})
             return
+        # EYWA-402 / F-03: throttle repeated failures per (client IP, email)
+        # before doing any credential work.
+        throttle_key = (self.client_address[0], email)
+        wait = self.server._signin_limiter.retry_after(
+            throttle_key, time.monotonic())
+        if wait > 0:
+            self._send_json(429, {"error": "too many attempts"},
+                            extra_headers={"Retry-After": str(int(wait) + 1)})
+            return
         with self.server._db_lock:
             if not authenticate(self.server.db, email, password):
+                self.server._signin_limiter.record_failure(
+                    throttle_key, time.monotonic())
                 self._send_json(401, {"error": "invalid credentials"})
                 return
             session_token, expires_at = create_session(self.server.db, email)
+        self.server._signin_limiter.record_success(throttle_key)
+        # EYWA-402 / F-01: the first successful sign-in ends the bootstrap
+        # window — delete the plaintext credentials file so the password is
+        # no longer recoverable via the filesystem or the endpoint.
+        _remove_admin_credentials_file(self.server)
         self._send_json(200, {
             "session_token": session_token,
             "expires_at": expires_at,
@@ -403,43 +503,39 @@ class _WebAppHandler(BaseHTTPRequestHandler):
             revoke_session(self.server.db, token)
         self._send_json(200, {"revoked": True})
 
-    def _handle_credentials(self) -> None:
+    def _handle_credentials(self, caller_email: str) -> None:
         """GET /api/auth/credentials → the setup-written admin bootstrap
         credentials, if the file still exists.
 
-        ``digital-twins setup`` writes ``<state_dir>/admin-credentials.txt``
-        (mode 600) containing the generated first-admin password, shown
-        once on stdout. This endpoint exposes that same file through the
-        localhost-only UI so a user who lost the one-time printout can
-        still recover it — the trust boundary is the same as the file
-        itself (loopback + the local user who owns the state dir).
+        EYWA-402 / F-01: this route is NO LONGER public. It is reached only
+        through the bearer gate (``_dispatch_rest``) and requires
+        ``role == "admin"``; anyone else gets 403. The plaintext
+        ``admin-credentials.txt`` is additionally auto-deleted on the first
+        successful sign-in (see ``_handle_signin``), so the window in
+        which it is recoverable is the bootstrap window only.
 
+        - Non-admin → ``403 {"error": "permission_denied"}``.
         - File missing (deleted after first login, or never written) →
-          ``404 {"error": "no saved credentials"}`` with remediation
-          (re-run ``digital-twins setup``; it re-prints when no admin
-          exists... an existing admin gets a hint instead).
+          ``404 {"error": "no saved credentials"}`` with remediation.
         - File present → ``200 {"email", "password", "source"}``.
-        Never writes; read-only. The UI shows a delete reminder.
+        Never writes; read-only.
         """
-        state_dir = Path(
-            self.server.config.get("state_dir", "")
-        ).expanduser()
-        if not state_dir.is_dir():
-            self._send_json(404, {
-                "error": "no saved credentials",
-                "remediation": ("state dir not found — re-run "
-                                "'digital-twins setup' to create the "
-                                "admin account"),
+        with self.server._db_lock:
+            role = _accounts_mod.get_role(self.server.db, caller_email)
+        if role != "admin":
+            self._send_json(403, {
+                "error": "permission_denied",
+                "message": "admin role required",
             })
             return
-        cred_file = state_dir / "admin-credentials.txt"
-        if not cred_file.is_file():
+        cred_file = _admin_credentials_path(self.server)
+        if cred_file is None or not cred_file.is_file():
             self._send_json(404, {
                 "error": "no saved credentials",
-                "remediation": ("admin-credentials.txt is missing — "
-                                 "delete the state dir and re-run "
-                                 "'digital-twins setup', or create a "
-                                 "new account with the sign-up form"),
+                "remediation": (
+                    "admin-credentials.txt is missing — it is deleted "
+                    "automatically on first sign-in. Re-run "
+                    "'digital-twins setup' if the admin password is lost."),
             })
             return
         text = cred_file.read_text(encoding="utf-8")
@@ -455,8 +551,9 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         if not email or not password:
             self._send_json(404, {
                 "error": "no saved credentials",
-                "remediation": ("admin-credentials.txt is unreadable "
-                                 "— re-run 'digital-twins setup'"),
+                "remediation": (
+                    "admin-credentials.txt is unreadable "
+                    "— re-run 'digital-twins setup'"),
             })
             return
         self._send_json(200, {
@@ -2209,7 +2306,15 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         return {}
 
     def _extract_token(self, query: str) -> str | None:
-        """Read the session token: Bearer header first, ?token= fallback."""
+        """Read the session token: Bearer header first, ?token= fallback.
+
+        EYWA-402 / F-06: the ``?token=`` fallback is retained only for
+        browser-driven static-asset flows that cannot set headers; tokens
+        in query strings can leak into server/proxy logs and browser
+        history, so new callers must use the Bearer header. Log
+        suppression (``log_message``) already prevents this handler from
+        echoing request lines to stderr.
+        """
         auth = self.headers.get("Authorization", "")
         if auth.startswith("Bearer "):
             token = auth[len("Bearer "):].strip()
@@ -2222,11 +2327,23 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         return None
 
     def _read_json_body(self) -> dict | None:
-        """Read and parse the request body as JSON; None on any parse error."""
+        """Read and parse the request body as JSON; None on any parse error.
+
+        EYWA-402 / F-04: a declared ``Content-Length`` above
+        ``_MAX_JSON_BODY_BYTES`` is rejected with 413 *before* reading —
+        the handler never buffers an attacker-declared huge body.
+        Negative/non-integer lengths are treated as no body.
+        """
         try:
             length = int(self.headers.get("Content-Length", 0))
-            if length <= 0:
-                return None
+        except ValueError:
+            return None
+        if length > _MAX_JSON_BODY_BYTES:
+            self._send_json(413, {"error": "request body too large"})
+            return None
+        if length <= 0:
+            return None
+        try:
             raw = self.rfile.read(length)
             parsed = json.loads(raw.decode("utf-8"))
             return parsed if isinstance(parsed, dict) else None
@@ -2240,14 +2357,34 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         except OSError:
             return None
 
-    def _send_json(self, code: int, body: dict) -> None:
+    def _send_json(self, code: int, body: dict,
+                   extra_headers: dict | None = None) -> None:
         self._send_bytes(code, "application/json",
-                         json.dumps(body).encode("utf-8"))
+                         json.dumps(body).encode("utf-8"),
+                         extra_headers=extra_headers)
 
-    def _send_bytes(self, code: int, content_type: str, data: bytes) -> None:
+    def _send_bytes(self, code: int, content_type: str, data: bytes,
+                    extra_headers: dict | None = None) -> None:
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
+        for keyword, value in (extra_headers or {}).items():
+            self.send_header(keyword, value)
+        # EYWA-402 / F-05: baseline security headers. No cookies/CORS are
+        # used, so no SameSite/CORS headers are needed; the UI is a single
+        # self-contained page with inline script, so CSP permits 'unsafe-inline'
+        # only for scripts — anything else stays 'self'.
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+            "connect-src 'self'; object-src 'none'; base-uri 'none'; "
+            "frame-ancestors 'none'",
+        )
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
 
@@ -2289,6 +2426,7 @@ class WebApp(ThreadingHTTPServer):
         # /api/kb/* request, which then builds the real client from the
         # config layer (qdrant.url / qdrant.api_key — no host defaults).
         self.qdrant_client = None
+        self._signin_limiter = _SigninLimiter()
         self.db = _open_same_db(db, check_same_thread=False)
         try:
             super().__init__(addr, _WebAppHandler)

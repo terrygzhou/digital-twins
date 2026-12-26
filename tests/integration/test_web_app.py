@@ -37,7 +37,6 @@ EXPECTED_FETCH_TARGETS = frozenset({
     "/api/auth/signup",
     "/api/auth/signin",
     "/api/auth/signout",
-    "/api/auth/credentials",
     "/api/me",
     "/api/kb/points",
     "/api/kb/search",
