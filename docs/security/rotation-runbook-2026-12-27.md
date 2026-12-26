@@ -12,17 +12,34 @@ Status as verified from the agent runtime on 2026-12-27 (no secret values record
   of the committed one, but this does **not** prove the committed value
   was ever invalidated on other hosts, so rotation is still required.
 - `qdrant` container: **no API key enforced** — `GET /collections` on
-  `127.0.0.1:6333` answers unauthenticated. The `digital-twins` container
-  sets no `KB_QDRANT__API_KEY`. The committed `QDRANT_DT_API_KEY` value
-  is therefore not the live enforcement key; the exposure is that the
-  vector store is currently open, not that a live key leaks.
+  `127.0.0.1:6333` answers unauthenticated, and it is bound
+  `0.0.0.0:6333-6334` (not loopback-only). The `digital-twins` container
+  sets no `KB_QDRANT__API_KEY` — enforcement is new, not just rotation.
+  The committed `QDRANT_DT_API_KEY` value is therefore not the live
+  enforcement key; the exposure is that the vector store is currently
+  open, not that a live key leaks.
+- `keyva-webapp` (`keyva-webapp-keyva-webapp-1`): a **missed consumer**
+  in the first draft. Its `KEYVA_GRAPH_NEO4J_PASSWORD` equals the live
+  Neo4j password, and it reads Qdrant at `http://127.0.0.1:6333`
+  (collection `kb-keyva`) with no API key. Rotating Neo4j and enforcing
+  a Qdrant key breaks KeyVA graph/Qdrant access until its env is updated
+  and it is recreated (compose labels present, host network,
+  `unless-stopped`). The KeyVA image currently has no Qdrant-key env
+  var — if it does not honor one, the image must be patched before
+  enforcement, or KeyVA must be taken down for the enforcement window.
+- Reproducibility, corrected: `qdrant` **is** compose-managed — via
+  `docker-compose.infra.yml` only (`QDRANT__SERVICE__API_KEY` is defined
+  there, not in the base `docker-compose.yml`). Recreate with
+  `-f docker-compose.infra.yml`. `digital-twins` has no compose labels
+  (host network, `unless-stopped`, 10 bind mounts), so its recreate is
+  manual only: snapshot its env first with a masked `docker inspect`
+  (names + booleans only), then recreate. `neo4j` is also
+  compose-managed (infra file).
 - Agent runtime can reach Docker, but cannot read/write the host deploy
   definitions (`/home/terry/projects/personal-kb/docker/` is not
-  writable; `neo4j`/`qdrant`/`digital-twins` have no compose labels, so
-  their recreations cannot be reproduced safely) and has no OpenBao
-  client. Server-only rotation would break the live consumer, so
-  rotation must be run host-side. **Do not run `git filter-repo` until
-  rotation below is confirmed.**
+  writable) and has no OpenBao client. Server-only rotation would break
+  the live consumers, so rotation must be run host-side. **Do not run
+  `git filter-repo` until rotation below is confirmed.**
 
 ## Exact host-side steps (Terry)
 
@@ -40,16 +57,24 @@ docker exec -e NEW="$NEW_NEO4J_PW" neo4j sh -c \
 docker exec -e NEW="$NEW_NEO4J_PW" neo4j sh -c \
   'cypher-shell -u neo4j -p "$NEW" "RETURN 1 AS ok;"'  # expect: ok / 1
 
-# 3. Enforce + rotate Qdrant: set QDRANT__SERVICE__API_KEY in the
-#    qdrant service definition, recreate qdrant, then set
-#    KB_QDRANT__API_KEY=${NEW_QDRANT_KEY} and KB_NEO4J__PASSWORD=${NEW_NEO4J_PW}
-#    on the digital-twins service and recreate it. Verify:
-#      curl -s -H "api-key: $NEW_QDRANT_KEY" http://127.0.0.1:6333/collections
-#      curl -s http://127.0.0.1:6333/collections   # must now be 401
+# 3. Enforce + rotate Qdrant: run the patched script
+#    scripts/rotate-eywa-402.sh --qdrant  (uses docker-compose.infra.yml,
+#    the only file defining QDRANT__SERVICE__API_KEY; it also verifies
+#    401 unauthenticated). Then set KB_QDRANT__API_KEY=${NEW_QDRANT_KEY}
+#    (new — digital-twins has none today) and
+#    KB_NEO4J__PASSWORD=${NEW_NEO4J_PW} on digital-twins and recreate it
+#    manually (no compose labels: snapshot its env first with a masked
+#    'docker inspect', names + booleans only).
 
-# 4. Propagate to every consumer: host .env files, OpenBao
-#    secret/data/keyva/qdrant-dt-api-key, kb.local.yml — then confirm the
-#    digital-twins container authenticates (neo4j query + qdrant search).
+# 4. Propagate to every consumer, including KeyVA: update
+#    KEYVA_GRAPH_NEO4J_PASSWORD on keyva-webapp-keyva-webapp-1 (and a
+#    Qdrant-key env if the image honors one — otherwise KeyVA breaks on
+#    enforcement) and recreate it; host .env files, OpenBao
+#    secret/data/keyva/qdrant-dt-api-key, kb.local.yml (neo4j password
+#    there is already empty — harmless no-op). Then run
+#    scripts/rotate-eywa-402.sh --finish (set KEYVA_HEALTH_URL to probe
+#    KeyVA) — it verifies Neo4j, Qdrant, digital-twins, and KeyVA, not
+#    Qdrant alone. Only after it passes, reply 'rotated'.
 
 # 5. Only after 1-4 verified: on a full clone of origin/main,
 #    git filter-repo --replace-text <file with the old values>,
