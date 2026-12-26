@@ -36,6 +36,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from digital_twins.accounts import DuplicateEmailError, create_account
 from digital_twins.auth import authenticate, create_session
 from digital_twins.scheduler.status import status_payload
+from digital_twins.web.app import (
+    _MAX_JSON_BODY_BYTES,
+    _SigninLimiter,
+    _remove_admin_credentials_file,
+)
 
 # The audit_runs columns read for ``last_run`` (most recent row by
 # started_at).  Mirrors the 002 StatusServer's constant.
@@ -135,7 +140,7 @@ class _WebHandler(BaseHTTPRequestHandler):
             "created": True,
         })
 
-    # --- POST /signin --------------------------------------------------------
+    # --- POST /signin ----------------------------------------------------------
 
     def _handle_signin(self) -> None:
         body = self._read_json_body()
@@ -147,8 +152,18 @@ class _WebHandler(BaseHTTPRequestHandler):
         if not email or not password:
             self._send_json(400, {"error": "email and password required"})
             return
+        # EYWA-402 / F-03: same in-process throttling as the 006 WebApp.
+        throttle_key = (self.client_address[0], email)
+        wait = self.server._signin_limiter.retry_after(
+            throttle_key, time.monotonic())
+        if wait > 0:
+            self._send_json(429, {"error": "too many attempts"},
+                            extra_headers={"Retry-After": str(int(wait) + 1)})
+            return
         with self.server._db_lock:
             if not authenticate(self.server.db, email, password):
+                self.server._signin_limiter.record_failure(
+                    throttle_key, time.monotonic())
                 self._send_json(401, {"error": "invalid credentials"})
                 return
             session_token, expires_at = create_session(
@@ -159,6 +174,11 @@ class _WebHandler(BaseHTTPRequestHandler):
                 (_now_iso(), email),
             )
             self.server.db.commit()
+        self.server._signin_limiter.record_success(throttle_key)
+        # EYWA-402 / F-01: first successful sign-in ends the bootstrap
+        # window — delete the plaintext credentials file (no-op if this
+        # server has no state_dir / the file is already gone).
+        _remove_admin_credentials_file(self.server)
         self._send_json(200, {
             "session_token": session_token,
             "expires_at": expires_at,
@@ -170,21 +190,38 @@ class _WebHandler(BaseHTTPRequestHandler):
         """Read and parse the request body as JSON.
 
         Returns the parsed dict, or ``None`` on any parse error.
+        EYWA-402 / F-04: a declared ``Content-Length`` above the cap is
+        rejected with 413 before any bytes are buffered.
         """
         try:
             length = int(self.headers.get("Content-Length", 0))
-            if length <= 0:
-                return None
+        except ValueError:
+            return None
+        if length > _MAX_JSON_BODY_BYTES:
+            self._send_json(413, {"error": "request body too large"})
+            return None
+        if length <= 0:
+            return None
+        try:
             raw = self.rfile.read(length)
             return json.loads(raw.decode("utf-8"))
         except (ValueError, json.JSONDecodeError):
             return None
 
-    def _send_json(self, code: int, body: dict) -> None:
+    def _send_json(self, code: int, body: dict,
+                   extra_headers: dict | None = None) -> None:
         data = json.dumps(body).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
+        for keyword, value in (extra_headers or {}).items():
+            self.send_header(keyword, value)
+        # EYWA-402 / F-05: baseline security headers (JSON API, no cookies).
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'none'")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
 
@@ -231,6 +268,7 @@ class WebServer(ThreadingHTTPServer):
         self.auth_checker = auth_checker
         self._db_lock = threading.Lock()
         self._thread = None
+        self._signin_limiter = _SigninLimiter()
         self.db = _open_same_db(db, check_same_thread=False)
         super().__init__(addr, _WebHandler)
 
