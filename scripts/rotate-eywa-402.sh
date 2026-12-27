@@ -27,6 +27,19 @@
 #     still sits in the neo4j container env (NEO4J_AUTH). Re-ALTER the
 #     password back to that env value with `docker exec -e` (never in
 #     argv) — do not recreate neo4j from a stale .env first.
+#   * Qdrant bind (Gap 1, 2026-12-27): qdrant is currently published
+#     0.0.0.0:6333-6334, so any LAN/tailnet host can read every
+#     collection. The infra compose file must bind loopback only:
+#       - "127.0.0.1:6333:6333"
+#       - "127.0.0.1:6334:6334"
+#     (BOTH docker-compose.infra.yml AND docker-compose.yml — the
+#     base file's qdrant service is the one actually running today,
+#     config_files label; --qdrant renders the infra file and refuses
+#     unless the rendered bind is loopback.) The API key below closes
+#     unauthenticated access; it is an INSTANCE-WIDE key, not tenant
+#     isolation — every consumer shares one key, so a key holder can
+#     still read any collection. Tenant isolation is the 025
+#     collection/DB scoping, which is a separate workstream.
 #   * KeyVA propagation (verified 2026-12-27 against the app code):
 #     keyva-webapp-keyva-webapp-1 shares the live Neo4j password via
 #     KEYVA_GRAPH_NEO4J_PASSWORD and reads Qdrant (collection kb-keyva)
@@ -133,6 +146,35 @@ if [ "$MODE" = "qdrant" ]; then
     echo "ERROR: $PERSONAL_KB_DOCKER_DIR/docker-compose.infra.yml not found" >&2; exit 1; }
   command -v docker >/dev/null && docker compose version >/dev/null 2>&1 \
     || { echo "ERROR: docker compose v2 plugin not available" >&2; exit 1; }
+  # Gap 1: refuse to recreate on a non-loopback bind. Render the infra
+  # file (with the key injected) and require 127.0.0.1 on both ports.
+  # A bare "6333:6333" renders with an empty host_ip (0.0.0.0) — that
+  # is the live defect, and it must be fixed in the compose file, not
+  # papered over here. `config --format json` is compose v2 only.
+  echo "==> Checking the rendered qdrant bind is loopback-only..."
+  bind_json="$(cd "$PERSONAL_KB_DOCKER_DIR" \
+    && QDRANT__SERVICE__API_KEY="$NEW_QDRANT_KEY" \
+       docker compose --env-file /dev/null -f docker-compose.infra.yml \
+         config --format json qdrant 2>/dev/null)"
+  if [ -z "$bind_json" ]; then
+    echo "ERROR: 'docker compose config --format json qdrant' failed —" >&2
+    echo "cannot prove the loopback bind. Fix the infra compose file and re-run." >&2
+    exit 1
+  fi
+  if printf '%s' "$bind_json" | python3 -c '
+import json, sys
+doc = json.load(sys.stdin)
+svc = doc.get("services", {}).get("qdrant", doc)  # config renders the project
+ports = {str(p.get("published")): p.get("host_ip", "") for p in svc.get("ports", [])}
+sys.exit(0 if ports.get("6333") == "127.0.0.1" and ports.get("6334") == "127.0.0.1" else 1)
+' 2>/dev/null; then
+    echo "    OK: qdrant bind is 127.0.0.1:6333 / 127.0.0.1:6334"
+  else
+    echo "ERROR: qdrant bind is NOT loopback-only in docker-compose.infra.yml" >&2
+    echo "Set ports to \"127.0.0.1:6333:6333\" and \"127.0.0.1:6334:6334\" (and the" >&2
+    echo "same in docker-compose.yml — its qdrant service is the running one), then re-run." >&2
+    exit 1
+  fi
   echo "==> Recreating qdrant with the new API key (infra compose file)..."
   # Persist the key into the compose project .env first: without this a
   # later `docker compose up` (e.g. `kb bootstrap`) re-reads the empty
@@ -184,7 +226,22 @@ if [ "$MODE" = "finish" ]; then
     'cypher-shell -u neo4j -p "$NEW" "RETURN 1 AS ok;"' \
     | grep -q 'ok' && echo "    OK: Neo4j accepts the new password" \
     || { echo "ERROR: Neo4j verification failed" >&2; rc=1; }
-  echo "==> 2/5 Qdrant enforces the new API key..."
+  echo "==> 2/5 Qdrant enforces the new API key (and is loopback-only)..."
+  bind_actual="$(docker inspect qdrant --format '{{json .HostConfig.PortBindings}}' 2>/dev/null)"
+  if printf '%s' "$bind_actual" | python3 -c '
+import json, sys
+b = json.load(sys.stdin)
+def ok(p):
+    return p and all(x.get("HostIp", "") == "127.0.0.1" for x in p)
+sys.exit(0 if ok(b.get("6333/tcp")) and ok(b.get("6334/tcp")) else 1)
+' 2>/dev/null; then
+    echo "    OK: qdrant published bind is 127.0.0.1 only"
+  else
+    echo "ERROR: qdrant is still published on a non-loopback interface" >&2
+    echo "    (HostIp != 127.0.0.1 for 6333/6334) — tighten the compose" >&2
+    echo "    ports and recreate; the key alone does not close LAN access." >&2
+    rc=1
+  fi
   if curl -fsS -H "api-key: $NEW_QDRANT_KEY" "$QDRANT_URL/collections" >/dev/null; then
     echo "    OK: authenticated request succeeded"
   else
@@ -298,9 +355,17 @@ Neo4j rotated. STOP here — recreate the consumers host-side, in order:
   1. Qdrant (compose-managed, reproducible): run this script with
      --qdrant. It uses $PERSONAL_KB_DOCKER_DIR/docker-compose.infra.yml
      (the only file defining QDRANT__SERVICE__API_KEY) — do NOT edit
-     the base docker-compose.yml for this. Note: qdrant is bound
-     0.0.0.0:6333-6334, not loopback-only; key enforcement closes
-     unauthenticated access, but tightening the bind is a separate fix.
+     the base docker-compose.yml for this. FIRST tighten the bind in
+     BOTH compose files — the qdrant ports are currently
+     "6333:6333"/"6334:6334" (0.0.0.0, LAN/tailnet reachable) and
+     --qdrant refuses to recreate until the rendered bind is
+     "127.0.0.1:6333:6333" / "127.0.0.1:6334:6334" (the base file's
+     qdrant service is the one actually running today, per its
+     config_files label). The API key is instance-wide only: it
+     closes unauthenticated access but is NOT tenant isolation —
+     every consumer shares one key and a key holder can still read
+     any collection. Tenant isolation is the 025 collection/DB
+     scoping, a separate workstream.
   2. digital-twins (no compose labels, host network, 10 bind mounts —
      manual recreate only): snapshot its current env first with a
      masked 'docker inspect' (names + booleans only), then set
