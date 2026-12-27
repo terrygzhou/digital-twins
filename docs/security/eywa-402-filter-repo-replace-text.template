@@ -1,0 +1,26 @@
+# EYWA-402 — git filter-repo replace-text TEMPLATE (REDACTED, Terry-gated)
+#
+# DO NOT COMMIT A GENERATED COPY OF THIS FILE. It must contain literal
+# credential values, which would re-introduce exactly what is being purged.
+#
+# Generate the real file privately, from a local gitleaks JSON report, then
+# run (in a fresh clone, per filter-repo docs):
+#
+#   gitleaks detect --source . --report-path /tmp/gl.json --report-format json
+#   # extract the 3 distinct generic-api-key values for the hashes below
+#   git filter-repo --replace-text replace-text.txt --force
+#   # then: rotate already done BEFORE this purge; re-run `security` workflow.
+#
+# Format: <literal-value>==><replacement>  (one line per distinct value).
+# One line covers every finding sharing that literal:
+#   Neo4j  6dd239d1ac47 -> docs/auth-posture-audit.md:53, docs/quick-win-q1-n1.patch:41
+#   Qdrant d888970a7b4d -> docs/quick-win-q1-n1.patch:47, specs/025-multi-tenant/handoff.md:98
+#   Fabric 78db48af427a -> .pi/fabric/mesh/state.json:73
+#
+# Replace the <...> placeholders below with the literal values locally.
+# Replacement text is REDACTED in all three cases (history only; live
+# credentials are rotated separately and never restored from history).
+
+<<LITERAL-NEO4J-PASSWORD sha256:6dd239d1ac47>>==>REDACTED
+<<LITERAL-QDRANT-API-KEY sha256:d888970a7b4d>>==>REDACTED
+<<LITERAL-FABRIC-STATE-KEY sha256:78db48af427a>>==>REDACTED
