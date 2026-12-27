@@ -16,7 +16,7 @@
 | Service | Port(s) | Credential | Auth mechanism | Enforced? |
 |---|---|---|---|---|
 | **qdrant-dt** (dt deploy) | `127.0.0.1:6335` REST, `127.0.0.1:6336` gRPC | *none* | — | **No** |
-| **neo4j-dt** (dt deploy) | `127.0.0.1:7475` HTTP, `127.0.0.1:7689` bolt | `neo4j` / `dt-neo4j` | `NEO4J_AUTH=neo4j/dt-neo4j` env → Basic auth on every HTTP & bolt session | **Yes** |
+| **neo4j-dt** (dt deploy) | `127.0.0.1:7475` HTTP, `127.0.0.1:7689` bolt | `neo4j` / `[REDACTED-ROTATE]` | `NEO4J_AUTH=neo4j/[REDACTED-ROTATE]` env → Basic auth on every HTTP & bolt session | **Yes** |
 | **digital-tokens** (MCP) | `127.0.0.1:8770` | `Bearer <DT_SERVICE_TOKEN>` *or* personal token *or* session token | `mcp_authenticator` (service → personal → session), constant-time compare | **Yes** (401 / 403 on failure) |
 | **personal-kb qdrant** | `127.0.0.1:6333` REST, `127.0.0.1:6334` gRPC | *none* | — | **No** |
 | **personal-kb neo4j** | `127.0.0.1:7474` HTTP, `127.0.0.1:7687` bolt | `neo4j` / `…` (personal-kb's own) | `NEO4J_AUTH` | **Yes** |
@@ -46,20 +46,20 @@ in this deployment.
 
 ### 1.2 neo4j-dt — auth in place, but `.env` is stale
 
-`neo4j-dt` was created with `NEO4J_AUTH=neo4j/dt-neo4j`.
+`neo4j-dt` was created with `NEO4J_AUTH=neo4j/[REDACTED-ROTATE]`.
 The `.env` at `~/.sops/dt-local-deploy/.env` still reads:
 
 ```
-NEO4J_PASSWORD_DT=21f5905b636eab7c8f9e9eb4f18770c3
+NEO4J_PASSWORD_DT=[REDACTED-ROTATE]
 ```
 
 …which is the **original** random password. The running container
-(`digital-tokens` on port 8770) was started with `NEO4J_PASSWORD_DT=dt-neo4j`.
+(`digital-tokens` on port 8770) was started with `NEO4J_PASSWORD_DT=[REDACTED-ROTATE]`.
 The `.env` was not updated after the password was changed.
 A `docker-compose up` from a clean `.env` would create a mismatch
 (the new `.env` password would not match the running `neo4j-dt`).
 
-`digital-tokens` env confirms it is using the correct `dt-neo4j`.
+`digital-tokens` env confirms it is using the correct `[REDACTED-ROTATE]`.
 No functional gap, but the `.env` is a documentation / reproducibility risk.
 
 ### 1.3 digital-tokens (MCP :8770) — auth in place
@@ -200,11 +200,11 @@ agent runs on the same host.
 
 ```bash
 # .env
-NEO4J_PASSWORD_DT=dt-neo4j
+NEO4J_PASSWORD_DT=[REDACTED-ROTATE]
 ```
 
 …to match the running container. No `neo4j-dt` restart needed
-(the container already uses `dt-neo4j`); just keep the file and
+(the container already uses `[REDACTED-ROTATE]`); just keep the file and
 the running state consistent.
 
 **Option N2:** Keep the `.env` random-hex value, restart
@@ -270,7 +270,7 @@ MCP HTTP endpoint as the service account.
       env; add `KB_QDRANT__API_KEY` to `digital-tokens` compose env
       and `kb.local.yml`. Regenerate a random value for both.
 - [ ] **N1**: Update `~/.sops/dt-local-deploy/.env` →
-      `NEO4J_PASSWORD_DT=dt-neo4j`.
+      `NEO4J_PASSWORD_DT=[REDACTED-ROTATE]`.
 - [ ] **S1**: Add a "Trust boundary" section to the dt-local-deploy
       runbook: stdio = process-owner trust; do not export
       `DT_SERVICE_TOKEN` in the host shell.

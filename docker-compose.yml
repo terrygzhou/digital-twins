@@ -25,7 +25,7 @@ services:
   llm:
     image: lmsys/sglang:v0.4.2
     ports:
-      - "8000:8000"  # host-side access for digital-twins CLI (0.10.0 fix)
+      - "127.0.0.1:8000:8000"  # loopback only — unauthenticated LLM endpoint (EYWA-402/F-02)
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/v1/models"]
       interval: 15s
@@ -46,7 +46,7 @@ services:
     # the former TRANSFORMERS_CACHE env and embedding-data volume are gone.
     image: python:3.11-slim
     ports:
-      - "8080:8080"  # host-side access for digital-twins CLI (0.10.0 fix)
+      - "127.0.0.1:8080:8080"  # loopback only — unauthenticated embedding endpoint (EYWA-402/F-02)
     command:
       - sh
       - -c
@@ -129,7 +129,7 @@ services:
       KB_QDRANT__URL: "http://${QDRANT_HOST:-qdrant}:6333"
       KB_NEO4J__URL: "bolt://${NEO4J_HOST:-neo4j}:7687"
       KB_NEO4J__USER: "${NEO4J_USER:-neo4j}"
-      KB_NEO4J__PASSWORD: "${NEO4J_PASSWORD:-password}"
+      KB_NEO4J__PASSWORD: "${NEO4J_PASSWORD:?NEO4J_PASSWORD must be set in .env}"  # EYWA-402/F-02: no default password
       KB_LLM__ENDPOINT: "http://${LLM_ENDPOINT:-llm}:8000/v1"
       KB_EMBEDDING__ENDPOINT: "http://${EMBEDDING_ENDPOINT:-embedding-model}:8080/v1"
     volumes:
