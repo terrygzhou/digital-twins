@@ -9,6 +9,14 @@
 #                                   #   file with the new API key, then verify
 #   ./rotate-eywa-402.sh --finish   # full post-rotation verification:
 #                                   #   Neo4j + Qdrant + digital-twins + KeyVA
+#   ./rotate-eywa-402.sh --gap3     # READ-ONLY Gap 3 verification (no
+#                                   #   rotation, no mutation): boolean-only
+#                                   #   checks that the shared
+#                                   #   DT_SERVICE_TOKEN is retired and the
+#                                   #   install-tenant empty-store fallback
+#                                   #   is no longer reachable. See
+#                                   #   docs/security/gap3-tenant-isolation-
+#                                   #   2026-12-27.md for the migration.
 #
 # Safety:
 #   * New values live only in shell variables and in a 0600 local file
@@ -53,6 +61,30 @@
 #   * This script does NOT run git filter-repo / force-push. That is gated
 #     on confirmed rotation and is done by the Security & Compliance
 #     Architect after Terry replies "rotated".
+#   * Gap 3 — shared service token reads personal-kb (live-verified
+#     2026-12-27, Mission Control addendum): DT_SERVICE_TOKEN (tenant 1)
+#     + tenant 1's ("","") stores + qdrant_collection=personal_kb made
+#     kb_search identical for the shared and tenant-2 tokens. Fix is
+#     TWO parts, both Terry-gated before they are live:
+#       (a) CODE (fail-closed fallback, see gap3 doc): an empty
+#           tenant_stores[0] must return
+#           {"ok": false, "error": {"code": "tenant_store_unbound"}}
+#           instead of falling back to the config-default collection —
+#           in dispatch._kb_search_body / _kb_chat_body,
+#           web/app.py _handle_kb_search / chat, and the
+#           _resolve_qdrant_factory "" path. The config-default
+#           collection (personal_kb, pinned in health.py) is a tenant's
+#           private collection, never a safe install fallback.
+#       (b) CONFIG MIGRATION: retire DT_SERVICE_TOKEN (see the
+#           --gap3 mode below + gap3 doc §2). Per-tenant tokens already
+#           exist (CLI: digital-twins tenant service-token create
+#           --slug <slug>). Bridge consumers move to the per-tenant
+#           token for their tenant; a search-only scope is a separate
+#           code change (tenant_service_tokens has no scope column).
+#     --gap3 (below) verifies (a)+(b) read-only; it mutates nothing.
+#     KeyVA scoped access: separate sub-plan in the gap3 doc §4 —
+#     do NOT rotate keyva-webapp's shared Neo4j password outside the
+#     EYWA-402 window (this script's rotate mode is that window).
 set -euo pipefail
 
 ENV_FILE="${ROTATE_ENV_FILE:-$(pwd)/rotate-eywa-402.env}"
@@ -66,16 +98,63 @@ KEYVA_HEALTH_URL="${KEYVA_HEALTH_URL:-http://127.0.0.1:8092/health}"
 MODE="rotate"
 
 usage() {
-  sed -n '2,41p' "$0"; echo "Usage: $0 [--qdrant|--finish]"
+  sed -n '2,87p' "$0"; echo "Usage: $0 [--qdrant|--finish|--gap3]"
 }
 
 case "${1:-}" in
   "" ) MODE="rotate" ;;
   --qdrant ) MODE="qdrant" ;;
   --finish ) MODE="finish" ;;
+  --gap3 ) MODE="gap3" ;;
   -h|--help ) usage; exit 0 ;;
-  * ) echo "Usage: $0 [--qdrant|--finish]" >&2; exit 2 ;;
+  * ) echo "Usage: $0 [--qdrant|--finish|--gap3]" >&2; exit 2 ;;
 esac
+
+# --gap3 is read-only and must not require docker/curl/openssl.
+if [ "$MODE" = "gap3" ]; then
+  # 1) Shared DT_SERVICE_TOKEN still present in any container env?
+  #    Boolean-only (names, never values). DIGITAL_TWINS_CONTAINER is
+  #    used here; the default digital-twins container runs host-network
+  #    so its env is the surface that matters.
+  echo "==> Gap 3 / 1: shared DT_SERVICE_TOKEN present in container env?"
+  if docker inspect "$DT_CONTAINER" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null \
+       | grep -q '^DT_SERVICE_TOKEN='; then
+    echo "    FAIL: $DT_CONTAINER still carries DT_SERVICE_TOKEN — migrate consumers (gap3 doc §2) and recreate without it"
+  else
+    echo "    OK: DT_SERVICE_TOKEN not set in $DT_CONTAINER env"
+  fi
+  # 2) Same check on the KeyVA consumer (it should never hold a DT token).
+  if docker inspect "$KEYVA_CONTAINER" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null \
+       | grep -q '^DT_SERVICE_TOKEN='; then
+    echo "    FAIL: $KEYVA_CONTAINER carries DT_SERVICE_TOKEN"
+  else
+    echo "    OK: DT_SERVICE_TOKEN not set in $KEYVA_CONTAINER env"
+  fi
+  # 3) Code check: empty-store fallback still present in the read paths?
+  #    These greps flag the vulnerable pattern in the working tree; a
+  #    clean tree after the fail-closed patch returns no matches.
+  echo "==> Gap 3 / 2: empty-store -> config-default fallback still in code?"
+  rc=0
+  if grep -rn 'or qdrant_collection(ctx\.config)\|or qdrant_collection(self\.server\.config)' \
+       digital_twins/mcp/dispatch.py digital_twins/web/app.py 2>/dev/null; then
+    echo "    FAIL: fallback pattern still present (above) — patch per gap3 doc §1"
+    rc=1
+  else
+    echo "    OK: no empty-store -> config-default fallback in dispatch.py / web/app.py"
+  fi
+  # 4) Ingest-side: "" collection must not reach the Qdrant factory
+  #    silently (it falls back to the config default inside the factory).
+  #    The guard pattern is specific to _resolve_qdrant_factory's body,
+  #    not a bare `if collection:` elsewhere in the file.
+  if sed -n '/^def _resolve_qdrant_factory/,/^def _resolve_write_channel_scope/p' \
+       digital_twins/mcp/dispatch.py 2>/dev/null \
+     | grep -q 'if collection:'; then
+    echo "    NOTE: _resolve_qdrant_factory still treats empty collection as 'use config default' — see gap3 doc §1.3"
+    rc=1
+  fi
+  [ "$rc" = "0" ] || echo "Gap 3 NOT closed — see docs/security/gap3-tenant-isolation-2026-12-27.md"
+  exit "$rc"
+fi
 
 for cmd in docker curl openssl; do
   command -v "$cmd" >/dev/null || { echo "ERROR: missing required command: $cmd" >&2; exit 1; }
@@ -389,7 +468,11 @@ Neo4j rotated. STOP here — recreate the consumers host-side, in order:
      password there is already empty — harmless no-op).
   5. Run this script with --finish (set KEYVA_HEALTH_URL to also probe
      KeyVA) to verify Neo4j, Qdrant, digital-twins, and KeyVA.
-  6. Reply 'rotated' — only then does the worker rewrite git history.
+  6. Gap 3 (separate, Terry-gated — see
+     docs/security/gap3-tenant-isolation-2026-12-27.md): issue
+     per-tenant tokens, repoint bridge consumers, recreate
+     digital-twins WITHOUT DT_SERVICE_TOKEN, then run --gap3.
+  7. Reply 'rotated' — only then does the worker rewrite git history.
 
 New values are in $ENV_FILE (0600). Do not commit it.
 EOF
