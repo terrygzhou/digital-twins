@@ -24,7 +24,7 @@ See `spec.md` §Decisions (T1–T4) and `data-model.md`. Summary:
 | shared/local Qdrant | `qdrant` (local image `b3063c673f39`, qdrant v1.9.7) | `127.0.0.1:6333→6333`, `6334→6334` | **none** (loopback-open) | container-local, no named volume |
 | keyva-dedicated Qdrant | `qdrant-dt` (`qdrant/qdrant:v1.9.7`) | `127.0.0.1:6335→6333`, `6336→6334` | API-key gated (`QDRANT__SERVICE__API_KEY`) | named volume `dt-local-deploy_qdrant-dt-data` |
 | shared/local Neo4j | `neo4j` (`neo4j:5`) | `127.0.0.1:7474→7474`, `7687→7687` | `neo4j/graphrag_terry_2026` | container-local |
-| keyva-dedicated Neo4j | `neo4j-dt` (`neo4j:5`) | `127.0.0.1:7475→7474`, `7689→7687` | `neo4j/dt-neo4j` | container-local |
+| keyva-dedicated Neo4j | `neo4j-dt` (`neo4j:5`) | `127.0.0.1:7475→7474`, `7689→7687` | `neo4j/[REDACTED-ROTATE]` | container-local |
 
 Both Qdrant instances run the **same engine** (v1.9.7). Both Neo4j instances run `neo4j:5`.
 
@@ -95,7 +95,7 @@ curl -sS -X POST http://localhost:6333/collections/personal_kb/points/scroll \
      -H 'Content-Type: application/json' -d '{"limit":5,"with_payload":true}'
 
 # Qdrant 6335 (API-key gated)
-K='api-key: REDACTED'
+K='api-key: [REDACTED-ROTATE]'
 curl -sS -H "$K" http://localhost:6335/collections
 curl -sS -H "$K" -X POST http://localhost:6335/collections/digital-twins-kb/points/scroll \
      -H 'Content-Type: application/json' -d '{"limit":3,"with_payload":true}'
@@ -108,7 +108,7 @@ docker exec neo4j cypher-shell -u neo4j -p graphrag_terry_2026 \
 # is_str = FALSE → DateTime temporal type
 
 # Neo4j-dt (keyva)
-docker exec neo4j-dt cypher-shell -u neo4j -p dt-neo4j \
+docker exec neo4j-dt cypher-shell -u neo4j -p [REDACTED-ROTATE] \
      'MATCH (n:SourceItem) WHERE n.last_captured_at IS NOT NULL RETURN n.last_captured_at, toString(n.last_captured_at)=n.last_captured_at AS is_str LIMIT 2'
 # is_str = TRUE → ISO-8601 string
 ```

@@ -400,51 +400,155 @@ def test_me_invalid_token_401(web_app):
     assert code == 401, f"/api/me with garbage token expected 401, got {code}: {raw[:200]!r}"
 
 
-# --- /api/auth/credentials ---------------------------------------------------
+# --- /api/auth/credentials (EYWA-402 / F-01: bearer-gated, admin-only) -------
 
 
-def test_credentials_missing_file_404(web_app):
-    """GET /api/auth/credentials with no admin-credentials.txt → 404
-    with remediation, NOT a 500."""
+def _admin_token(host, port):
+    """First signup (admin) + signin; return (token, email)."""
+    code, _, raw = _http_post(host, port, "/api/auth/signup",
+                              {"email": "admin@example.com",
+                               "password": "pw12345"})
+    assert code == 200, f"admin signup expected 200, got {code}: {raw[:200]!r}"
+    parsed = _signin(host, port, "admin@example.com")
+    return parsed["session_token"], "admin@example.com"
+
+
+def _auth_header(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_credentials_no_token_401(web_app, tmp_path):
+    """EYWA-402: unauthenticated GET /api/auth/credentials must 401."""
     _app, _db, host, port = web_app
+    (tmp_path / "admin-credentials.txt").write_text(
+        "email: admin@localhost\npassword: s3cret-token\n", encoding="utf-8")
     code, parsed, raw = _http_get(host, port, "/api/auth/credentials")
-    assert code == 404, (
-        f"missing credentials file expected 404, got {code}: {raw[:200]!r}"
-    )
-    assert parsed and parsed.get("error") == "no saved credentials", (
-        f"404 body must carry 'no saved credentials': {parsed!r}"
-    )
-    assert "remediation" in parsed, f"remediation hint missing: {parsed!r}"
+    assert code == 401, f"expected 401, got {code}: {raw[:200]!r}"
+    assert parsed and "password" not in parsed, parsed
 
 
-def test_credentials_returns_saved_admin_credentials(web_app, tmp_path):
-    """admin-credentials.txt present → 200 with email + password + note."""
+def test_credentials_missing_file_404_admin(web_app):
+    """Admin, no admin-credentials.txt → 404 with remediation."""
+    _app, _db, host, port = web_app
+    token, _ = _admin_token(host, port)
+    code, parsed, raw = _http_get(host, port, "/api/auth/credentials",
+                                  headers=_auth_header(token))
+    assert code == 404, f"missing file expected 404, got {code}: {raw[:200]!r}"
+    assert parsed and parsed.get("error") == "no saved credentials", parsed
+    assert "remediation" in parsed
+
+
+def test_credentials_returns_saved_admin_credentials_admin(web_app, tmp_path):
+    """Admin + file present → 200 with email + password + note."""
     _app, _db, host, port = web_app
     (tmp_path / "admin-credentials.txt").write_text(
         "email: admin@localhost\n"
         "password: s3cret-token\n"
         "# written by 'digital-twins setup' — delete after first login.\n",
-        encoding="utf-8",
-    )
-    code, parsed, raw = _http_get(host, port, "/api/auth/credentials")
-    assert code == 200, (
-        f"present credentials file expected 200, got {code}: {raw[:200]!r}"
-    )
-    assert parsed and parsed.get("email") == "admin@localhost", (
-        f"email field wrong: {parsed!r}"
-    )
-    assert parsed.get("password") == "s3cret-token", (
-        f"password field wrong: {parsed!r}"
-    )
-    assert "note" in parsed, f"delete-reminder note missing: {parsed!r}"
+        encoding="utf-8")
+    token, _ = _admin_token(host, port)  # first signin auto-deletes the file
+    # Re-create it: the signin above must have removed the bootstrap file.
+    assert not (tmp_path / "admin-credentials.txt").exists()
+    (tmp_path / "admin-credentials.txt").write_text(
+        "email: admin@localhost\npassword: s3cret-token\n", encoding="utf-8")
+    code, parsed, raw = _http_get(host, port, "/api/auth/credentials",
+                                  headers=_auth_header(token))
+    assert code == 200, f"expected 200, got {code}: {raw[:200]!r}"
+    assert parsed and parsed.get("email") == "admin@localhost", parsed
+    assert parsed.get("password") == "s3cret-token", parsed
+    assert "note" in parsed
 
 
-def test_credentials_unreadable_file_404(web_app, tmp_path):
-    """admin-credentials.txt with no parseable email/password lines → 404."""
+def test_credentials_reader_forbidden(web_app, tmp_path):
+    """A non-admin session gets 403, not the password."""
     _app, _db, host, port = web_app
     (tmp_path / "admin-credentials.txt").write_text(
+        "email: admin@localhost\npassword: s3cret-token\n", encoding="utf-8")
+    _admin_token(host, port)
+    code, _, raw = _http_post(host, port, "/api/auth/signup",
+                              {"email": "reader@example.com",
+                               "password": "pw12345"})
+    assert code == 200, f"reader signup expected 200, got {code}: {raw[:200]!r}"
+    reader = _signin(host, port, "reader@example.com")
+    code, parsed, raw = _http_get(host, port, "/api/auth/credentials",
+                                  headers=_auth_header(reader["session_token"]))
+    assert code == 403, f"reader expected 403, got {code}: {raw[:200]!r}"
+    assert parsed and "password" not in parsed, parsed
+
+
+def test_credentials_unreadable_file_404_admin(web_app, tmp_path):
+    """Admin + unparseable file → 404."""
+    _app, _db, host, port = web_app
+    token, _ = _admin_token(host, port)
+    (tmp_path / "admin-credentials.txt").write_text(
         "garbage line\nno keys here\n", encoding="utf-8")
-    code, parsed, raw = _http_get(host, port, "/api/auth/credentials")
-    assert code == 404, (
-        f"unparseable credentials file expected 404, got {code}: {raw[:200]!r}"
-    )
+    code, parsed, raw = _http_get(host, port, "/api/auth/credentials",
+                                  headers=_auth_header(token))
+    assert code == 404, f"expected 404, got {code}: {raw[:200]!r}"
+
+
+def test_first_signin_deletes_admin_credentials_file(web_app, tmp_path):
+    """EYWA-402: a successful sign-in deletes admin-credentials.txt."""
+    _app, _db, host, port = web_app
+    cred = tmp_path / "admin-credentials.txt"
+    cred.write_text("email: admin@localhost\npassword: pw12345\n",
+                    encoding="utf-8")
+    _http_post(host, port, "/api/auth/signup",
+               {"email": "admin@localhost", "password": "pw12345"})
+    assert cred.exists()
+    _signin(host, port, "admin@localhost")
+    assert not cred.exists(), "first sign-in must delete the bootstrap file"
+
+
+def test_signin_throttle_429_after_failures(web_app):
+    """EYWA-402 / F-03: repeated bad sign-ins are throttled with 429."""
+    _app, _db, host, port = web_app
+    _http_post(host, port, "/api/auth/signup",
+               {"email": "admin@localhost", "password": "pw12345"})
+    for attempt in range(5):
+        code, _, raw = _http_post(host, port, "/api/auth/signin",
+                                  {"email": "admin@localhost",
+                                   "password": "wrong"})
+        assert code == 401, f"attempt {attempt} expected 401, got {code}"
+    code, parsed, raw = _http_post(host, port, "/api/auth/signin",
+                                   {"email": "admin@localhost",
+                                    "password": "wrong"})
+    assert code == 429, f"6th bad attempt expected 429, got {code}: {raw[:200]!r}"
+    assert parsed and parsed.get("error") == "too many attempts", parsed
+
+
+def test_oversized_body_413(web_app):
+    """EYWA-402 / F-04: Content-Length above the cap is rejected with 413
+    without buffering the body."""
+    import http.client as _hc
+    _app, _db, host, port = web_app
+    conn = _hc.HTTPConnection(host, port, timeout=5.0)
+    try:
+        conn.putrequest("POST", "/api/auth/signin")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", str(2 * 1024 * 1024))
+        conn.endheaders()
+        resp = conn.getresponse()
+        resp.read()
+        assert resp.status == 413, f"expected 413, got {resp.status}"
+    finally:
+        conn.close()
+
+
+def test_security_headers_present(web_app):
+    """EYWA-402 / F-05: responses carry baseline security headers."""
+    _app, _db, host, port = web_app
+    conn = http.client.HTTPConnection(host, port, timeout=5.0)
+    try:
+        conn.request("GET", "/")
+        resp = conn.getresponse()
+        resp.read()
+        assert resp.getheader("X-Content-Type-Options") == "nosniff"
+        assert resp.getheader("Referrer-Policy") == "no-referrer"
+        assert resp.getheader("X-Frame-Options") == "DENY"
+        assert resp.getheader("Cache-Control") == "no-store"
+        assert "default-src" in (resp.getheader("Content-Security-Policy") or "")
+    finally:
+        conn.close()
+
+
