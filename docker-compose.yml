@@ -132,8 +132,17 @@ services:
       KB_NEO4J__PASSWORD: "${NEO4J_PASSWORD:-password}"
       KB_LLM__ENDPOINT: "http://${LLM_ENDPOINT:-llm}:8000/v1"
       KB_EMBEDDING__ENDPOINT: "http://${EMBEDDING_ENDPOINT:-embedding-model}:8080/v1"
+      # EYWA-400 G-1 (decided 2026-12-27): shared staging root, identical
+      # in-container path /staging in keyva-webapp and digital-twins.
+      # digital-twins resolves the kb_ingest_folder path argument inside
+      # its own container; UPLOAD_STAGING_DIR is set for parity/evidence
+      # (no dt knob reads it). Live container is docker-run (no compose
+      # labels) - recreate from the masked inspect snapshot, applying
+      # only this mount delta, then diff.
+      UPLOAD_STAGING_DIR: "/staging"
     volumes:
       - digital-twins-state:/data
+      - ${STAGING_HOST_PATH:-/home/terry/keyva-staging}:/staging
     depends_on:
       qdrant:
         condition: service_healthy
