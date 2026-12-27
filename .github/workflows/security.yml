@@ -50,6 +50,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # gitleaks-action leaves /tmp/gitleaks.tmp (and its tarball) behind on
+      # the self-hosted runner, so the next run fails with
+      # "Destination file path /tmp/gitleaks.tmp already exists" before
+      # scanning (EYWA-402). Clear stale artifacts first.
+      - name: Clean stale gitleaks artifacts
+        run: rm -f /tmp/gitleaks.tmp /tmp/gitleaks-*.tar.gz
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
