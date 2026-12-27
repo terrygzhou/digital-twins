@@ -74,6 +74,15 @@ def test_audit_run_lifecycle(conn):
     assert json.loads(row[2]) == {"fs": {"new": 1, "skipped": 0, "failed": 0}}
 
 
+def test_audit_run_service_token_none_email_coalesces_to_system(conn):
+    # Per-tenant service tokens (EYWA-400 keyva token) have no
+    # account email; start_audit_run must not violate NOT NULL.
+    models.start_audit_run(conn, "svc1", trigger="mcp", scheduled_by=None)
+    row = conn.execute(
+        "SELECT scheduled_by FROM audit_runs WHERE run_id='svc1'").fetchone()
+    assert row[0] == "system"
+
+
 def test_audit_failed_run_still_recorded(conn):
     models.start_audit_run(conn, "r2")
     models.finish_audit_run(conn, "r2", "failed")

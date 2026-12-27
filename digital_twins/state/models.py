@@ -442,10 +442,13 @@ def start_audit_run(conn, run_id: str, trigger: str = "manual",
                     scheduled_by: str = "system",
                     tenant_id: int = 1) -> None:
     """Insert the run's audit row up front as in-flight (`partial`)."""
+    # Per-tenant service tokens have no account email (caller_email
+    # None); coalesce to the 'system' default instead of violating
+    # the NOT NULL constraint (EYWA-400 QA re-run).
     conn.execute(
         "INSERT INTO audit_runs (run_id, started_at, status, trigger, scheduled_by, tenant_id) "
         "VALUES (?, ?, ?, ?, ?, ?)",
-        (run_id, _now(), "partial", trigger, scheduled_by, tenant_id),
+        (run_id, _now(), "partial", trigger, scheduled_by or "system", tenant_id),
     )
     conn.commit()
 

@@ -284,15 +284,17 @@ def _resolve_qdrant_factory(config, collection: str = ""):
     to hand back an in-memory client.
 
     ``collection`` (025 multi-tenant, task T2): when the caller passes a
-    resolved collection name, it is passed through as
-    ``collection_name=`` so that every per-tenant write path lands in the
-    tenant's ``kb-<slug>`` collection instead of the legacy global
-    (unnamed) collection.  An empty string (the install tenant) keeps the
-    legacy behavior — the constructor falls back to the configured or
-    default collection name.
+    resolved collection name, it overrides ``qdrant.collection`` in the
+    merged config so that every per-tenant write path (pipeline's
+    ``qdrant_collection(cfg)``) lands in the tenant's ``kb-<slug>``
+    collection instead of the legacy global one.  An empty string (the
+    install tenant) keeps the legacy behavior.  (The client itself takes
+    no ``collection_name`` kwarg — collections are passed per-call.)
     """
     from ..config.schema import get
 
+    if collection:
+        config.setdefault("qdrant", {})["collection"] = collection
     url = get(config, "qdrant.url")
 
     def factory():
@@ -301,10 +303,8 @@ def _resolve_qdrant_factory(config, collection: str = ""):
             raise SchemaError(
                 "qdrant.url is not set — run setup or set KB_QDRANT__URL")
         from qdrant_client import QdrantClient
-        kwargs: dict = dict(url=url, api_key=get(config, "qdrant.api_key") or None)
-        if collection:
-            kwargs["collection_name"] = collection
-        return QdrantClient(**kwargs)
+        return QdrantClient(url=url,
+                            api_key=get(config, "qdrant.api_key") or None)
 
     return factory
 
@@ -645,7 +645,10 @@ def _kb_run_history_body(ctx: MCPContext, args: dict) -> dict:
         # target.
         rows = [r for r in rows if r[5] == target]
     else:
-        rows = list_runs(ctx.db, user=ctx.caller_email)
+        # Per-tenant service tokens have no account email; their runs
+        # are attributed to 'system' (start_audit_run coalesce), so
+        # their own-history view keys on that label (EYWA-400).
+        rows = list_runs(ctx.db, user=ctx.caller_email or "system")
 
     # R2 field names on each record.
     records = []
