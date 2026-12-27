@@ -14,35 +14,35 @@ useDefault = true
 # ("Wrap all Qdrant access: <identifier> -> 502/503"), 17 letters + one '/',
 # no digits/case mix/entropy. Same line in two historical commits.
 [[allowlists]]
-commits = ["ce1df6ad49bb9383eb7b6a730ded98ffacd5dd5c", "74b9e62f30cddf9116b63052641b18ebf9fba012"]
+commits = ["9e1223b45bea5f57248e209f18fa1c344f933f93", "88f992842ee8e3ed9b93317d76c6de5fa0f1db73"]
 description = "EYWA-402 triage #5/#6: specs/006-web-app/tasks.md:54 — non-credential slash-identifier in spec prose, not a secret"
 fingerprints = [
-  "ce1df6ad49bb9383eb7b6a730ded98ffacd5dd5c:specs/006-web-app/tasks.md:generic-api-key:54",
-  "74b9e62f30cddf9116b63052641b18ebf9fba012:specs/006-web-app/tasks.md:generic-api-key:54",
+  "9e1223b45bea5f57248e209f18fa1c344f933f93:specs/006-web-app/tasks.md:generic-api-key:***",
+  "88f992842ee8e3ed9b93317d76c6de5fa0f1db73:specs/006-web-app/tasks.md:generic-api-key:***"
 ]
 
 # Test fixture: signup password for second@example.com in an in-process
 # integration test (tmp state dir). Never a live credential.
 [[allowlists]]
-commits = ["c43b3fbb35c08c54d99c21f8c4373361dd61d513"]
+commits = ["d99bb8b01211d3c76bbc54f043ef124320c96ac3"]
 description = "EYWA-402 triage #8: tests/integration/test_cli_signup.py:84 — test-only signup password fixture (second@example.com)"
 fingerprints = [
-  "c43b3fbb35c08c54d99c21f8c4373361dd61d513:tests/integration/test_cli_signup.py:generic-api-key:84",
+  "d99bb8b01211d3c76bbc54f043ef124320c96ac3:tests/integration/test_cli_signup.py:generic-api-key:***"
 ]
 
 # Test fixture: DT_SERVICE_TOKEN injected via monkeypatch.setenv into an
 # in-process test server only. Never set on live infra by this test.
 [[allowlists]]
-commits = ["98c646de4f642e5996a7b954cbe35a1528184b59"]
+commits = ["05bd7ec7055e51e5b73c1c99cf912a66a557bf05"]
 description = "EYWA-402 triage #9: tests/integration/test_status_server_auth.py:37 — test-only _SERVICE_TOKEN fixture, monkeypatch-injected"
 fingerprints = [
-  "98c646de4f642e5996a7b954cbe35a1528184b59:tests/integration/test_status_server_auth.py:generic-api-key:37",
+  "05bd7ec7055e51e5b73c1c99cf912a66a557bf05:tests/integration/test_status_server_auth.py:generic-api-key:***"
 ]
 
 # Test fixture: same signup password as #8, web-server variant.
 [[allowlists]]
-commits = ["a0bc324a81d30fdced66470ad93420236bc1ba6b"]
+commits = ["66ae8ce2a6f8819af5556c5f767b6f6511c42c94"]
 description = "EYWA-402 triage #10: tests/integration/test_web_server.py:202 — test-only signup password fixture (second@example.com)"
 fingerprints = [
-  "a0bc324a81d30fdced66470ad93420236bc1ba6b:tests/integration/test_web_server.py:generic-api-key:202",
+  "66ae8ce2a6f8819af5556c5f767b6f6511c42c94:tests/integration/test_web_server.py:generic-api-key:***"
 ]
