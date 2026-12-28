@@ -53,8 +53,13 @@ def cli_db(tmp_path, monkeypatch):
     create_account(conn, "system", "pw-system")
     conn.execute("UPDATE accounts SET role='reader' WHERE email='system'")
     conn.commit()
-    # A known service token for the authenticator.
-    monkeypatch.setenv("DT_SERVICE_TOKEN", "test-service-token-015")
+    # A known per-tenant service token for the authenticator (EYWA-406:
+    # minted into tenant_service_tokens, verified by hash).
+    from digital_twins.tenant_service import issue_service_token
+    tenant_id = conn.execute(
+        "SELECT id FROM tenants WHERE slug='install'").fetchone()[0]
+    token = issue_service_token(conn, tenant_id)
+    monkeypatch.setenv("DT_SERVICE_TOKEN", token)
     try:
         yield conn
     finally:
@@ -65,8 +70,16 @@ def cli_db(tmp_path, monkeypatch):
 # helpers (mirror test_mcp_transports.py, no thread-safe fixture)
 # ---------------------------------------------------------------------------
 
-def _service_token() -> str:
-    return os.environ["DT_SERVICE_TOKEN"]
+def _service_token(db) -> str:
+    """Mint a fresh per-tenant service token for the install tenant.
+
+    Returns the plaintext (EYWA-406: the env value is no longer compared
+    directly — the token is verified by hash against tenant_service_tokens).
+    """
+    from digital_twins.tenant_service import issue_service_token
+    tenant_id = db.execute(
+        "SELECT id FROM tenants WHERE slug='install'").fetchone()[0]
+    return issue_service_token(db, tenant_id)
 
 
 def _build_http_handler(db, service_account_email: str = "system"):
@@ -141,7 +154,7 @@ def test_cli_default_conn_service_token_request_completes(cli_db, monkeypatch):
         status, body = _http_post_raw(
             host, port,
             {"tool": "kb_health", "args": {}},
-            auth_header="Bearer " + _service_token())
+            auth_header="Bearer " + _service_token(cli_db))
     finally:
         server.shutdown()
         server.server_close()
@@ -193,6 +206,9 @@ def test_cli_default_conn_concurrent_requests_no_corruption(cli_db,
     handler = _build_http_handler(cli_db, service_account_email="system")
     server, thread, host, port = _start_http_server(handler)
     errors = []
+    # Mint ONE token up front on the main thread: _service_token() on the
+    # main (check_same_thread=True) conn must not run from two workers.
+    shared_token = _service_token(cli_db)
 
     def worker():
         try:
@@ -200,7 +216,7 @@ def test_cli_default_conn_concurrent_requests_no_corruption(cli_db,
             status, body = _http_post_raw(
                 host, port,
                 {"tool": "kb_health", "args": {}},
-                auth_header="Bearer " + _service_token(),
+                auth_header="Bearer " + shared_token,
                 timeout=10.0)
             assert status == 200, f"worker got {status}: {body!r}"
             assert json.loads(body)["ok"] is True

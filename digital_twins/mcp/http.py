@@ -16,7 +16,7 @@ Authentication
 --------------
 Per-request, via the ``Authorization: Bearer <token>`` header, using
 :func:`digital_twins.mcp.auth.mcp_authenticator` (the same credential
-order as 003's ``cli._auth_checker``): service token → personal token →
+order as 003's ``cli._auth_checker``): per-tenant service token → personal token →
 session token. An unknown / missing credential → HTTP 401; a
 known-but-dead credential → HTTP 403 (fail closed, mirroring the
 ``(False, <reason>)`` authenticator return).
@@ -147,6 +147,20 @@ def _build_handler_cls(db, service_account_email: str,
                                            "message": f"unknown path: {self.path}"}})
                 return
 
+            # --- read the JSON body (before auth: the body cap is a
+            #     transport-level gate, not a credential gate — an
+            #     over-cap request 413s even with a stale Bearer) -------
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except (TypeError, ValueError):
+                length = 0
+            if length > _MAX_JSON_BODY_BYTES:
+                self._send(413, {"ok": False,
+                                 "error": {"code": "body_too_large",
+                                           "message": "request body too large"}})
+                return
+            raw = self.rfile.read(length) if length > 0 else b""
+
             # 015: the db-touching sections (auth verify + role
             # resolution) are serialized under db_lock when one is
             # supplied.  check_same_thread=False only disables the
@@ -159,8 +173,8 @@ def _build_handler_cls(db, service_account_email: str,
                 # --- auth gate (mcp_authenticator, 025 T010) --------------
                 # The authenticator returns a 3-tuple
                 # (ok, tenant_id, account_email): the install tenant
-                # (1) for shared service / personal / session tokens,
-                # the issuing tenant for a per-tenant service token.
+                # (1) for personal / session tokens, the issuing tenant
+                # for a per-tenant service token.
                 # ``account_email`` doubles as the 403 denial reason
                 # when the credential is known but dead.
                 ok, auth_tenant_id, account_email = authenticator(self.headers)
@@ -199,17 +213,6 @@ def _build_handler_cls(db, service_account_email: str,
                                                    "message": "account no longer exists"}})
                         return
 
-            # --- read the JSON body --------------------------------------
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-            except (TypeError, ValueError):
-                length = 0
-            if length > _MAX_JSON_BODY_BYTES:
-                self._send(413, {"ok": False,
-                                 "error": {"code": "body_too_large",
-                                           "message": "request body too large"}})
-                return
-            raw = self.rfile.read(length) if length > 0 else b""
             try:
                 request = json.loads(raw.decode("utf-8")) if raw else None
             except json.JSONDecodeError as exc:

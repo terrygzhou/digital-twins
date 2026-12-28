@@ -626,12 +626,25 @@ def init(yes: bool) -> None:
     raise SystemExit(_exit_code(results))
 
 
-def _auth_checker(db, service_token_env: str = "DT_SERVICE_TOKEN"):
+def _verify_service_token(db, token: str) -> bool:
+    """True when ``token`` is a live per-tenant service token in the DB.
+
+    The DB row is the source of truth (EYWA-406): the env value is only
+    the operator's copy of one such token, so an unset env never blocks
+    a minted token from authenticating.
+    """
+    from digital_twins.tenant_service import verify_service_token
+    return verify_service_token(db, token) is not None
+
+
+def _auth_checker(db):
     """Build the StatusServer ``auth_checker`` for the serve ``/status`` gate.
 
     003 C-5 / R8 (contracts/scheduler.md): accept, in order:
-      1. the shared service token (BR-10) — ``DT_SERVICE_TOKEN`` env var,
-         constant-time compare;
+      1. a valid per-tenant service token (025 T019, C-1 hash pattern),
+         verified against the state DB (EYWA-406: the shared install-wide
+         plaintext env value is retired — any minted per-tenant token
+         authenticates);
       2. a valid personal token (``personal_tokens`` table, T005);
       3. a valid session token (``sessions`` table, T006).
     Missing / no Bearer prefix -> ``False`` (401). A Bearer that matches
@@ -646,9 +659,9 @@ def _auth_checker(db, service_token_env: str = "DT_SERVICE_TOKEN"):
         if not auth.startswith("Bearer "):
             return False  # 401: no credential
         token = auth[len("Bearer "):].strip()
-        # 1) shared service token (BR-10, constant-time compare)
-        service = os.environ.get(service_token_env)
-        if service and hmac.compare_digest(token, service):
+        # 1) per-tenant service token (EYWA-406: minted token, verified
+        #    against the state DB by hash — no shared plaintext env)
+        if _verify_service_token(db, token):
             return True
         # 2) personal token (personal_tokens table, T005)
         from digital_twins.auth import verify_personal_token

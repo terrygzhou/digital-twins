@@ -166,17 +166,17 @@ def test_no_auth_checker_ignores_bogus_bearer(tmp_path):
 
 def _make_checker(db):
     """Mirror cli._auth_checker's logic (kept local so the integration test
-    does not depend on the cli import chain, but exercises the same order)."""
-    import hmac
-
+    does not depend on the cli import chain, but exercises the same order).
+    EYWA-406: per-tenant service token (hash, from the DB) -> personal ->
+    session."""
     def check(headers):
         auth = headers.get("Authorization", "")
         if not auth.startswith("Bearer "):
             return False  # 401: no credential
         token = auth[len("Bearer "):].strip()
-        # 1) shared service token (constant-time compare)
-        service = os.environ.get(_SERVICE_TOKEN_ENV)
-        if service and hmac.compare_digest(token, service):
+        # 1) per-tenant service token (EYWA-406: minted, verified by hash)
+        from digital_twins.tenant_service import verify_service_token
+        if verify_service_token(db, token) is not None:
             return True
         # 2) personal token
         if verify_personal_token(db, token):
@@ -191,7 +191,32 @@ def _make_checker(db):
 
 
 def test_service_token_200(tmp_path, monkeypatch):
-    """A Bearer matching DT_SERVICE_TOKEN (constant-time) -> 200."""
+    """A minted per-tenant service token -> 200 (EYWA-406)."""
+    db = _make_db(tmp_path)
+    from digital_twins.tenant_service import issue_service_token
+    tenant_id = db.execute(
+        "SELECT id FROM tenants WHERE slug='install'").fetchone()[0]
+    service_token = issue_service_token(db, tenant_id)
+    server = StatusServer(
+        ("127.0.0.1", 0), db, _config(),
+        auth_checker=_make_checker(db))
+    try:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        _wait_server_ready(server)
+
+        code, parsed, _ = _get_status(server, headers=_bearer(service_token))
+        assert code == 200, f"service token should be 200, got {code}"
+        assert isinstance(parsed, dict)
+        assert "uptime_s" in parsed
+    finally:
+        server.shutdown()
+        server.server_close()
+        db.close()
+
+
+def test_legacy_env_value_401(tmp_path, monkeypatch):
+    """EYWA-406: a bare DT_SERVICE_TOKEN env value with no DB row -> 401."""
     db = _make_db(tmp_path)
     monkeypatch.setenv(_SERVICE_TOKEN_ENV, _SERVICE_TOKEN)
     server = StatusServer(
@@ -201,11 +226,8 @@ def test_service_token_200(tmp_path, monkeypatch):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         _wait_server_ready(server)
-
         code, parsed, _ = _get_status(server, headers=_bearer(_SERVICE_TOKEN))
-        assert code == 200, f"service token should be 200, got {code}"
-        assert isinstance(parsed, dict)
-        assert "uptime_s" in parsed
+        assert code == 401, f"bare env value should be 401, got {code}"
     finally:
         server.shutdown()
         server.server_close()

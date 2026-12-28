@@ -123,35 +123,59 @@ def test_valid_session_token(db):
 # ---------------------------------------------------------------------------
 
 def test_service_token_resolves_to_default_email(db, monkeypatch):
-    """DT_SERVICE_TOKEN match (constant-time) → the default service email."""
+    """A minted per-tenant service token -> (True, <tenant_id>, None).
+
+    EYWA-406: the shared DT_SERVICE_TOKEN env is retired; the token is
+    minted via tenant_service.issue_service_token and verified by hash.
+    """
+    from digital_twins import tenant_service
     from digital_twins.mcp.auth import mcp_authenticator
-    monkeypatch.setenv("DT_SERVICE_TOKEN", "svc-secret-token")
+    tenant_id = tenant_service.provision_tenant(db, "acme")
+    plaintext = tenant_service.issue_service_token(db, tenant_id)
     auth = mcp_authenticator(db)  # default service_account_email="system"
-    ok, tenant_id, email = auth(_bearer("svc-secret-token"))
+    ok, granted_tenant, email = auth(_bearer(plaintext))
     assert ok is True
-    assert tenant_id == 1
-    assert email == "system"
+    assert granted_tenant == tenant_id
+    assert email is None
 
 
 def test_service_token_custom_email(db, monkeypatch):
-    """DT_SERVICE_TOKEN with a custom service_account_email knob."""
+    """A minted per-tenant service token is scoped to its tenant, not
+    to the (now vestigial) service_account_email knob."""
+    from digital_twins import tenant_service
     from digital_twins.mcp.auth import mcp_authenticator
-    monkeypatch.setenv("DT_SERVICE_TOKEN", "svc-secret-token")
+    tenant_id = tenant_service.provision_tenant(db, "acme")
+    plaintext = tenant_service.issue_service_token(db, tenant_id)
     auth = mcp_authenticator(db, service_account_email="svc@example.com")
-    ok, tenant_id, email = auth(_bearer("svc-secret-token"))
+    ok, granted_tenant, email = auth(_bearer(plaintext))
     assert ok is True
-    assert tenant_id == 1
-    assert email == "svc@example.com"
+    assert granted_tenant == tenant_id
+    assert email is None
 
 
 def test_service_token_wrong_value_denied(db, monkeypatch):
-    """A Bearer that does NOT match DT_SERVICE_TOKEN is not a service auth."""
+    """A Bearer matching no minted token is not a service auth."""
+    from digital_twins import tenant_service
     from digital_twins.mcp.auth import mcp_authenticator
-    monkeypatch.setenv("DT_SERVICE_TOKEN", "the-real-secret")
+    tenant_id = tenant_service.provision_tenant(db, "acme")
+    tenant_service.issue_service_token(db, tenant_id)
     auth = mcp_authenticator(db)
-    # "wrong-secret" != "the-real-secret" and matches no personal/session
-    # token either → unknown credential → (False, None).
-    ok, tenant_id, email = auth(_bearer("wrong-secret"))
+    # "wrong-secret" matches no minted token and no personal/session
+    # token either -> unknown credential -> (False, None).
+    ok, tenant_id_out, email = auth(_bearer("wrong-secret"))
+    assert ok is False
+    assert tenant_id_out is None
+    assert email is None
+
+
+def test_legacy_shared_env_value_no_longer_authenticates(db, monkeypatch):
+    """EYWA-406: a bare DT_SERVICE_TOKEN env value with no DB row behind
+    it is just an unknown credential -- fail-closed, no install-wide
+    fallback."""
+    from digital_twins.mcp.auth import mcp_authenticator
+    monkeypatch.setenv("DT_SERVICE_TOKEN", "svc-secret-token")
+    auth = mcp_authenticator(db)
+    ok, tenant_id, email = auth(_bearer("svc-secret-token"))
     assert ok is False
     assert tenant_id is None
     assert email is None

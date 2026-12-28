@@ -597,10 +597,9 @@ def verify_service_token(conn: sqlite3.Connection,
     credential; the tenant is the principal).
 
     A malformed or unknown plaintext is a 401-class denial: it
-    returns ``None`` and the caller MUST NOT fall through to the
-    shared install-wide ``DT_SERVICE_TOKEN`` (SC-001 fail-closed:
-    the cross-tenant token contract is 401, not 403, and there is
-    no cross-tenant fallback in v1).
+    returns ``None`` and the caller MUST NOT fall through to any other
+    tenant's token (SC-001 fail-closed: the cross-tenant token contract
+    is 401, not 403, and there is no cross-tenant fallback in v1).
     """
     rows = conn.execute(
         "SELECT tenant_id, token_hash, revoked FROM tenant_service_tokens"

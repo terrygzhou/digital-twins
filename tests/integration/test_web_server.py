@@ -125,9 +125,9 @@ def _make_checker(db):
         if not auth.startswith("Bearer "):
             return False  # 401: no credential
         token = auth[len("Bearer "):].strip()
-        # 1) shared service token (constant-time compare)
-        service = os.environ.get("DT_SERVICE_TOKEN")
-        if service and hmac.compare_digest(token, service):
+        # 1) per-tenant service token (EYWA-406: minted, verified by hash)
+        from digital_twins.tenant_service import verify_service_token
+        if verify_service_token(db, token) is not None:
             return True
         # 2) personal token
         from digital_twins.auth import verify_personal_token

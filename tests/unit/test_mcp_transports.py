@@ -125,7 +125,7 @@ def test_r7_stdio_and_http_return_identical_json(db, ctx):
     handler = _build_http_handler(db, service_account_email="system")
     with _http_server(handler) as (host, port):
         body = _http_post(host, port, request,
-                          auth_header="Bearer " + _service_token())
+                          auth_header="Bearer " + _service_token(db))
         http_response = json.loads(body)
 
     # R7: the two responses are identical JSON (byte-identical after
@@ -176,7 +176,7 @@ def test_r7_dispatch_is_called_by_both_transports(db, ctx, monkeypatch):
     handler = _build_http_handler(db, service_account_email="system")
     with _http_server(handler) as (host, port):
         body = _http_post(host, port, request,
-                          auth_header="Bearer " + _service_token())
+                          auth_header="Bearer " + _service_token(db))
         http_response = json.loads(body)
     assert http_response["ok"] is True
     assert http_response["sentinel"] == "dispatch-was-called"
@@ -287,12 +287,13 @@ def test_http_service_token_reaches_dispatch(db, monkeypatch):
         status, body = _http_post_raw(
             host, port,
             {"tool": "kb_schedule_list", "args": {}},
-            auth_header="Bearer " + _service_token())
+            auth_header="Bearer " + _service_token(db))
     assert status == 200
     assert json.loads(body)["ok"] is True
     assert len(seen_ctx) == 1
-    assert seen_ctx[0].caller_email == "system"
-    assert seen_ctx[0].agent_kind == "http"  # the HTTP transport declares itself
+    assert seen_ctx[0].caller_email is None
+    assert seen_ctx[0].caller_tenant_id == 1
+    assert seen_ctx[0].caller_role == "install-admin"
 
 
 # ---------------------------------------------------------------------------
@@ -359,11 +360,16 @@ def test_mcp_main_module_imports():
 # test helpers
 # ---------------------------------------------------------------------------
 
-def _service_token() -> str:
-    """Set + return a stable DT_SERVICE_TOKEN for the test."""
-    import os
-    os.environ["DT_SERVICE_TOKEN"] = "test-service-token"
-    return "test-service-token"
+def _service_token(db) -> str:
+    """Mint a fresh per-tenant service token for the install tenant.
+
+    Returns the plaintext (EYWA-406: the env value is no longer compared
+    directly — the token is verified by hash against tenant_service_tokens).
+    """
+    from digital_twins.tenant_service import issue_service_token
+    tenant_id = db.execute(
+        "SELECT id FROM tenants WHERE slug='install'").fetchone()[0]
+    return issue_service_token(db, tenant_id)
 
 
 def _build_http_handler(db, service_account_email: str = "system"):
