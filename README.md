@@ -3,6 +3,9 @@
 Environment-portable KB ingestion: layered config, fail-fast named sources, and
 deterministic dedup-safe ingest into user-supplied Qdrant + Neo4j. Built per
 `specs/001-package-foundation/` (see `AGENTS.md` for sources of truth).
+Multi-tenant since 1.0.0: each tenant gets its own Qdrant collection and
+Neo4j database (channel-partitioned on Community), resolved before any
+filter — see [Multi-tenant](#multi-tenant).
 
 ## Fast path (new machine to first ingest)
 
@@ -361,7 +364,7 @@ pip install .
 
 ```bash
 digital-twins --version
-# digital-twins, version 0.15.0
+# digital-twins, version 1.1.0
 ```
 
 ### Start the backend services (pick one)
@@ -560,6 +563,7 @@ flowchart TD
     %% Cross-cutting
     audit["audit_runs — row per run (ok/partial/failed)"]
     multi["multi-user auth (sessions, tokens, roles)"]
+    tenant["tenant binding (025/026) — resolve_stores before any filter"]
 
     %% data flow
     config -->|resolved cfg| sources
@@ -587,6 +591,9 @@ flowchart TD
     %% multi-user wraps serving
     multi --> web
     multi --> mcp
+    tenant --> search
+    tenant --> web
+    tenant --> mcp
 
 ```
 
@@ -635,7 +642,8 @@ types: [`digital_twins/config/knobs.py`](digital_twins/config/knobs.py).
 |------|---------|---------|
 | `qdrant.url` | (unset) | Qdrant base URL — required. |
 | `neo4j.url` / `neo4j.user` / `neo4j.password` | (unset) / `neo4j` / (unset) | Neo4j — required. |
-| `qdrant.collection` | `personal_kb` | Qdrant collection name (all vector ops point here). |
+| `qdrant.collection` | `personal_kb` | Qdrant collection for the **install** tenant; provisioned tenants resolve to their own `kb-<slug>` instead. |
+| `neo4j.tenant_channels` | (unset) | JSON map `{tenant-slug: [channel-or-prefix*, …]}` — per-tenant channel scope on Neo4j Community (see [Multi-tenant](#multi-tenant)). |
 | `extraction.enabled` | `false` | LLM entity + REL-edge extraction from chunk text (Neo4j only). |
 | `llm.endpoint` / `llm.model` | (unset) / (unset) | OpenAI-compatible LLM — required. |
 | `embedding.endpoint` | (unset) | Optional; skips local model load when set. |
@@ -673,6 +681,8 @@ Accounts and credentials live in the state DB (`~/.digital-twins`):
   `digital-twins token create` (see "Exposing to agents" above).
   Minting authenticates with the admin password through
   `DT_USER_PASSWORD` + `--as <admin-email>`.
+  `DT_SERVICE_TOKEN` belongs to the install tenant (id 1); provisioned
+  tenants get their own service tokens — see [Multi-tenant](#multi-tenant).
 
 Role model (default): `reader` → read/search/list; `scheduler` →
 reader + schedule CRUD/trigger; `admin` → scheduler + user management.
@@ -686,6 +696,7 @@ reader + schedule CRUD/trigger; `admin` → scheduler + user management.
 | `channels` | manage ingestion channels: list / status / enable / disable / add |
 | `config` | list / set / unset config knobs (write to `kb.local.yml`) |
 | `schedule` | add / list / remove schedules |
+| `tenant` | list / create / suspend / delete tenants; `service-token` create / list / revoke |
 | `run` / `run-history` | one-shot ingest run; audit-run history |
 | `serve` / `serve-mcp` | long-running scheduler; MCP server (stdio/http) |
 | `setup` / `init` | first-run wizard; legacy alias (deprecated) |
@@ -694,6 +705,84 @@ reader + schedule CRUD/trigger; `admin` → scheduler + user management.
 | `web` | the web app (UI + /api/*); admin-only ops check the role |
 
 Full detail: [`docs/multi-user.md`](docs/multi-user.md).
+
+## Multi-tenant
+
+Shipped in 1.0.0 (spec 025), with the query/mutation path bound to the
+caller's tenant in 1.1.0 (spec 026). A tenant is a **hard boundary**, not
+a filter: provisioning derives the tenant's stores from its slug —
+Qdrant collection `kb-<slug>` and Neo4j database `<slug>`
+(`?db=<slug>`). The install tenant (id 1, slug `install`) is the
+exception: it keeps the legacy shared pair `("", "")` — the configured
+`qdrant.collection` plus the default Neo4j DB — until a backfill retires
+it. The install tenant can neither be suspended nor deleted.
+
+### Store resolution happens first
+
+Every KB entry point resolves the caller's stores via
+`tenant_service.resolve_caller_stores` **before** any owner/channel
+filter: an unknown or deleted tenant → 401, a suspended tenant → 403,
+with no silent install-wide fallback. That covers the five MCP KB tools
+(`kb_search`, `kb_chat`, `kb_ingest`, `kb_ingest_folder`, `kb_health`)
+and the web `/api/kb/search` handler. A service-token principal hits
+its own `kb-<slug>`; personal-token / session callers stay on the
+install tenant. The `owner_tag` filter still applies *inside* a
+tenant, as a secondary per-user filter.
+
+`kb_search` fuses a vector arm with a BM25 arm over the candidate pool
+(reciprocal-rank fusion, `digital_twins/retrieval.py::hybrid_search`);
+the `expand` opt-in folds graph-related sibling chunks into that pool.
+`kb_chat` retrieves the top-5 owner-scoped hits from the **tenant's**
+collection, builds a grounding prompt from them, and calls
+`llm.endpoint` / `llm.model` — returning `answer` + `sources`. With no
+LLM endpoint/model configured it stays a 501 surface.
+
+Tenant state is isolated in SQLite too: `tenant_id` is threaded through
+`highwater` cursors, `ingest_locks`, `audit_runs` / `audit_items`, and
+the schedule-access predicate. The 025 migration (`apply_v6`,
+`user_version` 6) is additive-only and auto-applies on first run.
+
+### Neo4j Community: channel partitioning
+
+`?db=` pinning and `CREATE DATABASE` are Enterprise-only, so on
+Community 5.26 the graph boundary degrades to **channel partitioning**
+within the default `neo4j` DB. Map each tenant to the channels it may
+read/write with the `neo4j.tenant_channels` JSON knob — bare entries
+are literal channels, `prefix*` expands against the configured
+channels:
+
+```yaml
+# kb.local.yml
+neo4j:
+  tenant_channels: '{"personal-kb": ["fs", "personal"], "keyva": ["keyva*", "fs"]}'
+```
+
+When isolation is configured, the FR-7 guard resolves the caller's
+scope at call time and rejects unscoped queries; a tenant with no
+mapping entry resolves to an empty scope and writes nothing
+(fail-closed).
+
+### Managing tenants
+
+All lifecycle commands are install-level admin only:
+
+```bash
+digital-twins tenant list
+digital-twins tenant create --slug personal-kb --name "Personal KB"
+digital-twins tenant service-token create --slug personal-kb  # plaintext, shown once
+digital-twins tenant service-token list --slug personal-kb
+digital-twins tenant suspend --slug personal-kb   # idempotent; tokens then 403
+digital-twins tenant delete --slug personal-kb --confirm personal-kb  # row-only: status → deleted
+```
+
+`create` auto-provisions the `kb-<slug>` collection at the pinned
+384-dim embedding dimension (and `CREATE DATABASE <slug>` on
+Enterprise). Slugs must match `^[a-z0-9-]+$`; `install` is reserved.
+The web app exposes the same lifecycle at `/api/tenants` (GET/POST),
+`/api/tenants/suspend`, and `/api/tenants/delete`, plus
+tenant-scoped `/api/audit/recent?tenant=N`. Non-admin web callers are
+derived from their account's `tenant_id`; only an admin may override
+with `?tenant=N`.
 
 ## Scheduling
 
