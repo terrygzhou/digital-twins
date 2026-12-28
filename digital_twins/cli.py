@@ -209,6 +209,34 @@ def s4(dry_run: bool) -> None:
                    f"{res['deleted']['KbChunk']} :KbChunk")
 
 
+@migrate_group.command()
+@click.option("--write", is_flag=True,
+              help="Actually stamp channels (default: dry run, report only).")
+def entities(write: bool) -> None:
+    """EYWA-405: backfill Entity channel provenance from MENTIONED.
+
+    Dry run by default: report single/multi/none agreement counts and
+    write nothing. --write stamps e.channels (sorted distinct) on every
+    Entity and e.channel only when single-channel. Idempotent.
+    """
+    cfg = load()
+    driver = _cli_resolve_neo4j_driver(cfg)
+    if driver is None:
+        click.echo(
+            "migrate entities: no Neo4j endpoint resolvable via the "
+            "config layer (neo4j.url/user/password) — nothing to do",
+            err=True)
+        raise SystemExit(1)
+    from digital_twins.ingest.entities import backfill_channels
+    res = backfill_channels(driver, dry_run=not write)
+    click.echo(
+        f"entity channels ({'dry run' if res['dry_run'] else 'written'}): "
+        f"total={res['total']} single={res['single']} "
+        f"multi={res['multi']} none={res['none']} written={res['written']}")
+    click.echo(f"  by_channel: {res['by_channel']}")
+    click.echo(f"  multi_by_size: {res['multi_by_size']}")
+
+
 @cli.command()
 @click.option("--cloud", "force_cloud", is_flag=True,
               help="Force cloud mode: skip Docker detection and the local "

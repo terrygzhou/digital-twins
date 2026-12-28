@@ -211,6 +211,65 @@ def test_materialize_idempotent_reuse_same_extraction():
     assert out1["relations"] == 0 and out2["relations"] == 0
 
 
+def test_materialize_stamps_entity_channel():
+    """EYWA-405: the Entity MERGE is followed by a channel stamp using
+    the item's channel, so new entities are born channelled. The stamp
+    unions into e.channels (second channel widens, scalar dropped) and
+    only sets the scalar when the set has exactly one member."""
+    from digital_twins.ingest.entities import ENTITY_CHANNEL_STAMP
+    fake = StubNeo4j()
+    materialize(
+        channel="fs", item_id="item-a", content_hash="h1",
+        extraction={"entities": [{"name": "Alice", "type": "person",
+                                  "desc": ""}],
+                    "relations": [], "prompt_version": PROMPT_VERSION},
+        run_id="r1", captured_at="2026-01-01T00:00:00Z", driver=fake,
+        cfg={})
+    stamp_idx = [i for i, (q, _) in enumerate(fake.run_calls)
+                 if q == ENTITY_CHANNEL_STAMP]
+    merge_idx = [i for i, (q, _) in enumerate(fake.run_calls)
+                 if "MERGE (e:Entity" in q]
+    assert stamp_idx and merge_idx and stamp_idx[0] > merge_idx[0], (
+        f"channel stamp must follow the Entity MERGE: {fake.run_calls}")
+    assert fake.run_calls[stamp_idx[0]][1].get("channel") == "fs"
+    assert "coalesce(e.channels" in ENTITY_CHANNEL_STAMP
+    assert "REMOVE e.channel" in ENTITY_CHANNEL_STAMP
+    assert "size(e.channels) = 1" in ENTITY_CHANNEL_STAMP
+
+
+def test_backfill_channels_classifies_and_writes():
+    """EYWA-405: backfill derives sorted distinct channels from
+    MENTIONED, classifies single/multi/none, dry-run writes nothing,
+    --write UNWINDs one batch with scalar only for single."""
+    from digital_twins.ingest.entities import backfill_channels
+    rows = [
+        {"name": "Solo", "type": "person", "channels": ["notes"]},
+        {"name": "Shared", "type": "concept",
+         "channels": ["sessions", "notes", "sessions"]},
+        {"name": "Orphan", "type": "place", "channels": []},
+    ]
+    fake = StubNeo4j()
+    fake.stub_rows = rows
+    dry = backfill_channels(fake, dry_run=True)
+    assert dry == {"total": 3, "single": 1, "multi": 1, "none": 1,
+                   "by_channel": {"notes": 1}, "multi_by_size": {2: 1},
+                   "dry_run": True, "written": 0}
+    assert not any("UNWIND" in q for q, _ in fake.run_calls)
+
+    fake2 = StubNeo4j()
+    fake2.stub_rows = rows
+    res = backfill_channels(fake2, dry_run=False)
+    assert res["written"] == 3
+    writes = [(q, p) for q, p in fake2.run_calls if "UNWIND" in q]
+    assert len(writes) == 1
+    batch = {r["name"]: r for r in writes[0][1]["rows"]}
+    assert batch["Shared"]["channels"] == ["notes", "sessions"]  # sorted, deduped
+    assert batch["Solo"]["channels"] == ["notes"]
+    assert batch["Orphan"]["channels"] == []
+    assert "REMOVE e.channel" in writes[0][0]
+    assert "size(row.channels) = 1" in writes[0][0]
+
+
 def test_drop_issues_detach_delete():
     fake = StubNeo4j()
     result = drop("item-a", driver=fake, cfg={})
