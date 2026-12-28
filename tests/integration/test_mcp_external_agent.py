@@ -772,14 +772,17 @@ def test_kb_health_config_not_loaded(ctx_alice, monkeypatch):
 # Auth scenarios: service token, personal token, session token
 # ---------------------------------------------------------------------------
 
-def test_auth_service_token_resolves_to_admin(db, alice, monkeypatch):
-    """DT_SERVICE_TOKEN env → service-account email (admin)."""
-    monkeypatch.setenv("DT_SERVICE_TOKEN", "svc-secret")
-    authenticator = mcp_authenticator(db, service_account_email=alice)
-    ok, tenant_id, email = authenticator({"Authorization": "Bearer svc-secret"})
+def test_auth_service_token_resolves_to_install_tenant(db, monkeypatch):
+    """EYWA-406: a minted per-tenant service token -> its tenant id."""
+    from digital_twins import tenant_service
+    tenant_id = tenant_service.provision_tenant(db, "svc-tenant")
+    plaintext = tenant_service.issue_service_token(db, tenant_id)
+    authenticator = mcp_authenticator(db, service_account_email="system")
+    ok, granted_tenant, email = authenticator(
+        {"Authorization": f"Bearer {plaintext}"})
     assert ok is True
-    assert tenant_id == 1
-    assert email == alice
+    assert granted_tenant == tenant_id
+    assert email is None
 
 
 def test_auth_personal_token_resolves_to_scheduler(db, bob_token, monkeypatch):

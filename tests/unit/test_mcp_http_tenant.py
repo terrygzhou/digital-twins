@@ -413,31 +413,23 @@ def test_real_authenticator_per_tenant_token(state_db_conn):
     assert sent[-1][1]["ok"] is True
 
 
-def test_real_authenticator_shared_service_token(
+def test_real_authenticator_per_tenant_service_token(
     state_db_conn, monkeypatch,
 ):
-    """The install-wide shared service token (DT_SERVICE_TOKEN env)
-    authenticates end-to-end through the real mcp_authenticator:
-    dispatch sees the service account email, no tenant, and the
-    account's role.
+    """A minted per-tenant service token (EYWA-406) authenticates
+    end-to-end through the real mcp_authenticator: dispatch sees the
+    issuing tenant id, role 'install-admin' for tenant 1."""
+    from digital_twins.tenant_service import issue_service_token
 
-    ``build_handler`` defaults the service account email to ``"system"``,
-    so the shared token resolves to that email; seed the account so
-    ``accounts.get_role`` resolves its role (an unseeded email is a
-    fail-closed 403)."""
-    _accounts.create_account(
-        state_db_conn, "system",
-        password="pw", role="admin",
-    )
-    # Shared service token = the env-var credential the real
-    # authenticator checks first (hmac.compare_digest).
-    monkeypatch.setenv("DT_SERVICE_TOKEN", "install-shared-token")
+    tenant_id = state_db_conn.execute(
+        "SELECT id FROM tenants WHERE slug='install'").fetchone()[0]
+    token = issue_service_token(state_db_conn, tenant_id)
 
     captured: list[MCPContext] = []
     sent: list[tuple[int, dict]] = []
     _run_request(
         state_db_conn,
-        headers={"Authorization": "Bearer install-shared-token"},
+        headers={"Authorization": "Bearer " + token},
         body=json.dumps({"tool": "kb_health", "args": {}}).encode(),
         captured=captured,
         sent=sent,
@@ -445,10 +437,9 @@ def test_real_authenticator_shared_service_token(
 
     assert len(captured) == 1
     ctx = captured[0]
-    # the shared token resolves to the service account email, scoped to
-    # the install tenant
-    assert ctx.caller_email == "system"
-    assert ctx.caller_tenant_id == 1
-    assert ctx.caller_role == "admin"
+    # the per-tenant token resolves to the issuing tenant, no account
+    assert ctx.caller_email is None
+    assert ctx.caller_tenant_id == tenant_id
+    assert ctx.caller_role == "install-admin"
     assert sent[-1][0] == 200
     assert sent[-1][1]["ok"] is True

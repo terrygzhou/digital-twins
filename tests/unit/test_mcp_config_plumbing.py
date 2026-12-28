@@ -300,11 +300,11 @@ def _http_post_to_handler(db, token, handler_builder):
 
 
 def _service_token_for(db, monkeypatch):
-    """Create a service account + return a usable Bearer token."""
-    from digital_twins.accounts import create_account
-    # Ensure a system account exists (the fixture already creates one as
-    # reader, so the service-token path resolves).
-    token = "test-http-service-token"
+    """Mint a per-tenant service token (EYWA-406) and return it."""
+    from digital_twins.tenant_service import issue_service_token
+    tenant_id = db.execute(
+        "SELECT id FROM tenants WHERE slug='install'").fetchone()[0]
+    token = issue_service_token(db, tenant_id)
     monkeypatch.setenv("DT_SERVICE_TOKEN", token)
     return token
 

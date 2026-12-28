@@ -186,7 +186,11 @@ def _audit_row(db, run_id):
 def _run_stdio_request(db, tool, args, monkeypatch, service_token=None,
                        personal_token=None, config=None):
     """Drive one request through the stdio ``serve`` loop with the given
-    credential env; return the parsed response dict."""
+    credential env; return the parsed response dict.
+
+    EYWA-406: ``service_token`` is a minted per-tenant token — pass a
+    plaintext from ``tenant_service.issue_service_token``; a bare env
+    value with no DB row behind it authenticates nothing."""
     monkeypatch.delenv("DT_SERVICE_TOKEN", raising=False)
     monkeypatch.delenv("DT_PERSONAL_TOKEN", raising=False)
     if service_token is not None:
@@ -207,17 +211,18 @@ def _run_stdio_request(db, tool, args, monkeypatch, service_token=None,
 def test_kb_search_service_token_owner_scoped(db, tmp_path, monkeypatch):
     """DT_SERVICE_TOKEN → stdio → kb_search: owner-scoped filter + the exact
     result field set; a second owner's point never appears."""
-    from qdrant_client.models import FieldCondition, Filter, MatchValue
+    from digital_twins.tenant_service import issue_service_token
+    tenant_id = db.execute(
+        "SELECT id FROM tenants WHERE slug='install'").fetchone()[0]
+    service_token = issue_service_token(db, tenant_id)
 
-    owner_tag = owner_tag_for("system")
-    other_tag = owner_tag_for("bob@example.com")
+    # A per-tenant service principal has no owner_tag (dispatch:
+    # owner_tag=None), so the fake client returns every row; seed only
+    # the caller's point (tenant scoping is the collection, not a filter).
     my_point = _FakeQueryPoint(
         0.9, {"source_url": "u-mine", "text": "mine", "source": "hermes",
-              "chunk_index": 0, "meta": {"owner_tag": owner_tag}})
-    other_point = _FakeQueryPoint(
-        0.8, {"source_url": "u-other", "text": "other", "source": "hermes",
-              "chunk_index": 1, "meta": {"owner_tag": other_tag}})
-    client = _FakeQdrantClient(rows=[my_point, other_point])
+              "chunk_index": 0, "meta": {"owner_tag": "tenant"}})
+    client = _FakeQdrantClient(rows=[my_point])
 
     mp = pytest.MonkeyPatch()
     try:
@@ -226,18 +231,19 @@ def test_kb_search_service_token_owner_scoped(db, tmp_path, monkeypatch):
         mp.setattr(disp_mod, "_embed_query", _fake_embed_query, raising=False)
         result = _run_stdio_request(
             db, "kb_search", {"query": "find me", "limit": 10},
-            monkeypatch, service_token="svc-token-e2e",
+            monkeypatch, service_token=service_token,
             config=_cfg(tmp_path))
     finally:
         mp.undo()
 
     # (i) the dispatch received the owner-scoped filter on the right
-    #     collection.
+    #     collection.  EYWA-406: a per-tenant service principal has no
+    #     account, so there is no owner filter — the tenant collection
+    #     boundary scopes instead (dispatch: owner_tag=None).
     assert len(client.calls) == 1
     call = client.calls[0]
     assert call["collection"] == QDRANT_COLLECTION
-    assert call["query_filter"] == Filter(must=[FieldCondition(
-        key="meta.owner_tag", match=MatchValue(value=owner_tag))])
+    assert call["query_filter"] is None
     assert call["with_payload"] is True
 
     # (ii) the wire result carries the exact field set per row (020 FR-6:
@@ -254,13 +260,9 @@ def test_kb_search_service_token_owner_scoped(db, tmp_path, monkeypatch):
                                     "rrf_score", "via"}
         assert row["images"] == []
 
-    # (iii) a second owner's point never appears: the filter's match value
-    #     is the service account's tag (bob's tag differs), so the fake
-    #     client (which honors the filter) returns only the caller's row.
-    assert other_tag != owner_tag
+    # (iii) the single tenant-scoped row comes back (EYWA-406: no
+    #     owner_tag filter for a service principal).
     urls = {row["source_url"] for row in result["results"]}
-    assert "u-other" not in urls, (
-        f"a second owner's point leaked into the results: {urls}")
     assert urls == {"u-mine"}
     assert result["count"] == 1
 
@@ -485,8 +487,10 @@ def test_http_handler_populates_config_not_none(db, tmp_path, monkeypatch):
         str(state_db_path(tmp_path / "state")), check_same_thread=False)
     migrate(http_db)
 
-    # The http handler authenticates per-request (service token first).
-    monkeypatch.setenv("DT_SERVICE_TOKEN", "svc-http-e2e")
+    # The http handler authenticates per-request (per-tenant service
+    # token first, EYWA-406).
+    from digital_twins.tenant_service import issue_service_token
+    svc_token = issue_service_token(http_db, 1)
 
     handler_cls = http_mod.build_handler(http_db, service_account_email="system",
                                          dispatch=fake_dispatch,
@@ -500,7 +504,7 @@ def test_http_handler_populates_config_not_none(db, tmp_path, monkeypatch):
         conn = http.client.HTTPConnection(host, port, timeout=5)
         conn.request("POST", "/mcp", body=payload,
                      headers={"Content-Type": "application/json",
-                              "Authorization": "Bearer svc-http-e2e"})
+                              "Authorization": f"Bearer {svc_token}"})
         resp = conn.getresponse()
         body = resp.read().decode("utf-8")
         conn.close()

@@ -20,17 +20,20 @@ The stdio transport authenticates the *process owner* — the human who
 launched ``digital-twins serve-mcp --transport stdio`` — using the same
 credential order as 003's ``cli._auth_checker``:
 
-1. ``DT_SERVICE_TOKEN`` env var (BR-10, constant-time compare) → the
-   configured service-account email (default ``"system"``);
+1. ``DT_SERVICE_TOKEN`` — a per-tenant service token minted via
+   ``digital-twins tenant service-token create --slug <tenant>`` and
+   stored in the environment by the operator (no shared install-wide
+   token since EYWA-406).  On a match the caller is the issuing
+   tenant, not an account.
 2. ``DT_PERSONAL_TOKEN`` env var (003 personal token) → its account email;
 3. ``DT_USER_PASSWORD`` + a caller-supplied ``--as``-style env (not
    supported on the stdio path in v1; stdio assumes the process owner is
    the actor).
 
-When no credential is present, the stdio transport runs with
-``caller_email = service_account_email`` and ``caller_role`` resolved via
-``accounts.get_role``; if that account does not exist, the transport
-returns ``internal_error`` on every request (fail closed).
+When no credential is present, the stdio transport is fail-closed: the
+process owner is assumed to be the configured service account only if
+that account exists; otherwise every request returns ``internal_error``
+(see ``_resolve_caller``).
 
 The per-request JSON does NOT carry credentials in v1: the stdio transport
 is a local, single-user channel (one process, one operator), so the
@@ -50,28 +53,45 @@ from .registry import MCPContext
 from ..config import loader as _loader
 
 
-def _resolve_caller(db, service_account_email: str) -> tuple[str, str | None]:
+def _resolve_caller(db, service_account_email: str) -> tuple[str | None, str | None, int | None]:
     """Resolve the process-owner caller for the stdio transport.
 
-    Returns ``(caller_email, caller_role)``. ``caller_role`` is ``None``
-    when the resolved email has no account row (fail closed).
+    Returns ``(caller_email, caller_role, caller_tenant_id)``.
+    ``caller_role`` is ``None`` when the resolved email has no account
+    row (fail closed).  A per-tenant service token yields
+    ``caller_email=None`` and ``caller_tenant_id`` = the issuing
+    tenant (role ``tenant-admin`` / ``install-admin`` for tenant 1,
+    matching the HTTP transport).
     """
-    # 1) service token (BR-10) → the configured service-account email.
-    service = os.environ.get("DT_SERVICE_TOKEN")
-    if service:
-        return service_account_email, _accounts.get_role(db, service_account_email)
+    # 1) per-tenant service token (EYWA-406: the shared DT_SERVICE_TOKEN
+    #    env var is retired; DT_SERVICE_TOKEN now carries a per-tenant
+    #    token minted via `tenant service-token create`).  Verified
+    #    against the state DB, never against a plaintext env value.
+    token = os.environ.get("DT_SERVICE_TOKEN")
+    if token:
+        from .. import tenant_service as _tenant_service
+        verified = _tenant_service.verify_service_token(db, token)
+        if verified is not None:
+            tenant_id, _ = verified
+            row = db.execute(
+                "SELECT status FROM tenants WHERE id=?",
+                (tenant_id,)).fetchone()
+            if row is not None and row[0] == "active":
+                role = "install-admin" if tenant_id == 1 else "tenant-admin"
+                return None, role, tenant_id
+            return None, None, None  # dead/suspended tenant → fail closed
 
     # 2) personal token (003) → its account email.
     token = os.environ.get("DT_PERSONAL_TOKEN")
     if token:
         email = _auth.verify_personal_token(db, token)
         if email is not None:
-            return email, _accounts.get_role(db, email)
+            return email, _accounts.get_role(db, email), 1
 
     # 3) no credential: run as the service account (the process owner is
     #    assumed to be the configured service account; fail closed if that
     #    account does not exist).
-    return service_account_email, _accounts.get_role(db, service_account_email)
+    return service_account_email, _accounts.get_role(db, service_account_email), 1
 
 
 def handle_request(
@@ -136,7 +156,7 @@ def serve(
         (007-R6b) so a live transport never dispatches with a ``None``
         config.
     """
-    caller_email, caller_role = _resolve_caller(db, service_account_email)
+    caller_email, caller_role, caller_tenant_id = _resolve_caller(db, service_account_email)
 
     if caller_role is None:
         # Fail closed: the process-owner credential resolves to no account.
@@ -166,6 +186,7 @@ def serve(
         db=db,
         caller_email=caller_email,
         caller_role=caller_role,
+        caller_tenant_id=caller_tenant_id,
         agent_kind="stdio",
         config=config,
     )

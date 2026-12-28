@@ -4,13 +4,7 @@
 callable ``authenticate(headers) -> (ok, tenant_id, account_email)``
 that accepts, in the *same order* as 003's ``cli._auth_checker``:
 
-  1. the shared service token (BR-10) — ``DT_SERVICE_TOKEN`` env var,
-     constant-time compare via ``hmac.compare_digest``; on a match the
-     caller resolves to the configured service-account email (the
-     ``mcp.service_account_email`` knob, default ``"system"``) scoped to
-     the install tenant (id 1) until the T2 backfill retires the shared
-     store;
-  2. a valid per-tenant service token (025 T019, C-1 hash pattern) —
+  1. a valid per-tenant service token (025 T019, C-1 hash pattern) —
      ``tenant_service.verify_service_token``; on a match the caller is
      the *issuing tenant* (int; a service token mints no account, so
      ``account_email`` is None);
@@ -24,9 +18,8 @@ the caller's role via ``accounts.get_role`` AND thread the tenant id
 into the store-resolution seam without a second query):
 
 * ``(True, 1, <email>)`` — credential accepted for the install tenant:
-  the shared service token (tenant 1, service-account email), a personal
-  token, or a session token (tenant 1, the account's email — v1 is
-  install-tenant-only for accounts).
+  a personal token, or a session token (tenant 1, the account's email —
+  v1 is install-tenant-only for accounts).
 * ``(True, <tenant_id>, None)`` — per-tenant service token accepted; the
   issuing tenant's id (``int``) with ``account_email`` None.  The tenant
   row must exist and not be suspended; cross-tenant presentation is
@@ -39,15 +32,11 @@ into the store-resolution seam without a second query):
   is suspended (fail closed, mirroring 003's checker: 403-class denial,
   the reason string names the failure).
 
-Host-neutral (NFR-13): ``DT_SERVICE_TOKEN`` is read from
-``os.environ`` at call time (never logged, never in argv); the service
-account email is a config knob, not a host constant.
+Host-neutral (NFR-13): all credentials are verified against the state
+DB; nothing is read from ``os.environ`` here.
 """
 
 from __future__ import annotations
-
-import hmac
-import os
 
 from .. import accounts as _accounts
 from .. import auth as _auth
@@ -59,22 +48,21 @@ def mcp_authenticator(db, service_account_email: str = "system"):
 
     ``db`` is a migrated state connection (accounts / personal_tokens /
     sessions / tenant_service_tokens / tenants tables).
-    ``service_account_email`` is the account the shared service token
-    resolves to (the ``mcp.service_account_email`` knob, default
-    ``"system"``).
+    ``service_account_email`` is kept for call compatibility; no
+    credential resolves through it since EYWA-406 retired the shared
+    ``DT_SERVICE_TOKEN`` (the legacy install-tenant service token is now
+    a per-tenant token in ``tenant_service_tokens``).
 
     The credential order is identical to 003's ``cli._auth_checker``
-    (service token → per-tenant service token → personal token →
+    (per-tenant service token → personal token →
     session token). The return is a 3-tuple:
 
     * ``ok`` — the credential was accepted.
     * ``tenant_id`` — the tenant the caller is scoped to: the install
-      tenant (``1``) for the shared service token / personal tokens /
-      session tokens (v1 is install-tenant-only for accounts), or the
-      issuing tenant's id for a per-tenant service token; ``None`` on
-      a denial.
-    * ``account_email`` — the resolved account email (the service
-      account email on a shared service-token success, the account's
+      tenant (``1``) for personal tokens / session tokens (v1 is
+      install-tenant-only for accounts), or the issuing tenant's id for a
+      per-tenant service token; ``None`` on a denial.
+    * ``account_email`` — the resolved account email (the account's
       email on a personal/session success, ``None`` for a per-tenant
       service token — a service token mints no account) or the short
       reason string for a known-but-dead credential (403-class, fail
@@ -87,15 +75,7 @@ def mcp_authenticator(db, service_account_email: str = "system"):
             return (False, None, None)  # no credential
         token = auth[len("Bearer "):].strip()
 
-        # 1) shared service token (BR-10, constant-time compare) → the
-        #    configured service-account email, scoped to the install
-        #    tenant (id 1) until the T2 backfill retires the shared
-        #    store.
-        service = os.environ.get("DT_SERVICE_TOKEN")
-        if service and hmac.compare_digest(token, service):
-            return (True, 1, service_account_email)
-
-        # 2) per-tenant service token (T019, C-1 hash pattern) → the
+        # 1) per-tenant service token (T019, C-1 hash pattern) → the
         #    issuing tenant's id.  The *tenant id* is the auth
         #    principal for a service token; ``account_email`` stays
         #    None (a service token mints no account).  A cross-tenant
@@ -125,7 +105,7 @@ def mcp_authenticator(db, service_account_email: str = "system"):
                 return (False, None, "tenant suspended")
             return (True, tenant_id, None)
 
-        # 3) personal token (003 verify_personal_token) → its account
+        # 2) personal token (003 verify_personal_token) → its account
         #    email, scoped to the install tenant (id 1).
         email = _auth.verify_personal_token(db, token)
         if email is not None:
@@ -136,7 +116,7 @@ def mcp_authenticator(db, service_account_email: str = "system"):
                 return (False, None, "account no longer exists")
             return (True, 1, email)
 
-        # 4) session token (003 verify_session, TTL + revoked) → its
+        # 3) session token (003 verify_session, TTL + revoked) → its
         #    account email, scoped to the install tenant (id 1).
         email = _auth.verify_session(db, token)
         if email is not None:
@@ -144,7 +124,7 @@ def mcp_authenticator(db, service_account_email: str = "system"):
                 return (False, None, "account no longer exists")
             return (True, 1, email)
 
-        # 5) a Bearer that matches none of the above: unknown →
+        # 4) a Bearer that matches none of the above: unknown →
         #    (False, None, None) (401-class; mirrors 003's /status
         #    behavior).
         return (False, None, None)

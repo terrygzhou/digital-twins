@@ -672,17 +672,18 @@ Accounts and credentials live in the state DB (`~/.digital-twins`):
   MCP, cron): export the admin password into
   `DT_USER_PASSWORD` and run
   `digital-twins token create --as <admin-email>` — the plaintext
-  token is printed once. (For machine-to-machine auth you can also
-  set `DT_SERVICE_TOKEN`.)
+  token is printed once. (For machine-to-machine auth, mint a per-tenant
+  service token — see below.)
 - **Readers** sign in and get an 8 h session token (`sessions`), or a
   personal token (`personal_tokens`, `pt_` prefix, revocable).
-- **Machine-to-machine** (MCP / cron) uses the shared service token
-  `DT_SERVICE_TOKEN` (env), or a personal token minted via
-  `digital-twins token create` (see "Exposing to agents" above).
-  Minting authenticates with the admin password through
-  `DT_USER_PASSWORD` + `--as <admin-email>`.
-  `DT_SERVICE_TOKEN` belongs to the install tenant (id 1); provisioned
-  tenants get their own service tokens — see [Multi-tenant](#multi-tenant).
+- **Machine-to-machine** (MCP / cron) uses a per-tenant service token
+  minted with `digital-twins tenant service-token create --slug
+  <tenant>` (plaintext shown once; only the pbkdf2 hash is stored), or
+  a personal token minted via `digital-twins token create`. Minting
+  authenticates with the admin password through `DT_USER_PASSWORD` +
+  `--as <admin-email>`. There is no shared install-wide token: every
+  consumer gets its own credential, and an unconfigured consumer is
+  fail-closed (no credential → 401).
 
 Role model (default): `reader` → read/search/list; `scheduler` →
 reader + schedule CRUD/trigger; `admin` → scheduler + user management.

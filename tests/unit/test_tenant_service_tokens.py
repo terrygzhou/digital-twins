@@ -304,26 +304,27 @@ def test_list_all_when_tenant_omitted(db, tenant_service):
 
 def test_legacy_shared_install_token_maps_to_install_tenant(
         db, tenant_service, monkeypatch, tmp_path):
-    """The legacy ``DT_SERVICE_TOKEN`` (the install-global shared
-    service token) authenticates as the install tenant (id 1) until
-    the T2 backfill retires the shared store.  A shared token must
-    not be scoped to a provisioned tenant."""
+    """EYWA-406: the install tenant's credential is now a minted
+    per-tenant service token (tenant_service_tokens), not a shared env
+    value.  It authenticates as the install tenant (id 1)."""
     import digital_twins.mcp.auth as mcp_auth
 
-    shared_secret = "s" * 64
-    monkeypatch.setenv("DT_SERVICE_TOKEN", shared_secret)
-
-    # T019 contract: mcp_authenticator returns a 3-tuple
-    # (ok, tenant_id, account_email).  The shared install token
-    # resolves to tenant id 1 with the service account email.
+    plaintext = tenant_service.issue_service_token(db, 1)
     ok, tenant_id, account_email = mcp_auth.mcp_authenticator(db)(
-        {"Authorization": f"Bearer {shared_secret}"})
-    assert ok is True, \
-        f"shared install token must authenticate: " \
-        f"tenant={tenant_id!r}, email={account_email!r}"
-    assert tenant_id == 1, \
-        f"shared install token must scope to the install tenant, " \
-        f"got {tenant_id!r}"
-    assert account_email == "system", \
-        f"shared install token resolves to the service account, " \
-        f"got {account_email!r}"
+        {"Authorization": f"Bearer {plaintext}"})
+    assert ok is True
+    assert tenant_id == 1
+    assert account_email is None  # service token mints no account
+
+
+def test_legacy_env_value_alone_is_not_a_credential(
+        db, tenant_service, monkeypatch):
+    """EYWA-406: with no minted token, a bare DT_SERVICE_TOKEN env value
+    matches nothing — fail-closed."""
+    import digital_twins.mcp.auth as mcp_auth
+    monkeypatch.setenv("DT_SERVICE_TOKEN", "s" * 64)
+    ok, tenant_id, account_email = mcp_auth.mcp_authenticator(db)(
+        {"Authorization": "Bearer " + "s" * 64})
+    assert ok is False
+    assert tenant_id is None
+    assert account_email is None

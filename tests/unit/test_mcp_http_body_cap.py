@@ -27,10 +27,23 @@ def db(tmp_path, monkeypatch):
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     migrate(conn)
-    accounts.create_account(conn, "system", "pw-system")
-    monkeypatch.setenv("DT_SERVICE_TOKEN", "test-service-token-cap")
+    # A known per-tenant service token for the authenticator (EYWA-406:
+    # minted into tenant_service_tokens, verified by hash).
+    from digital_twins.tenant_service import issue_service_token
+    tenant_id = conn.execute(
+        "SELECT id FROM tenants WHERE slug='install'").fetchone()[0]
+    token = issue_service_token(conn, tenant_id)
+    monkeypatch.setenv("DT_SERVICE_TOKEN", token)
     yield conn
     conn.close()
+
+
+def _mint_token(db) -> str:
+    """Mint a fresh per-tenant service token (EYWA-406) for this test DB."""
+    from digital_twins.tenant_service import issue_service_token
+    tenant_id = db.execute(
+        "SELECT id FROM tenants WHERE slug='install'").fetchone()[0]
+    return issue_service_token(db, tenant_id)
 
 
 def _start(db):
@@ -107,7 +120,7 @@ def test_at_cap_still_dispatches(db):
         assert len(json.dumps(request).encode()) == mcp_http._MAX_JSON_BODY_BYTES
         conn = http.client.HTTPConnection(host, port, timeout=5)
         conn.request("POST", "/mcp", body=json.dumps(request),
-                     headers={"Authorization": "Bearer test-service-token-cap",
+                     headers={"Authorization": f"Bearer {_mint_token(db)}",
                               "Content-Type": "application/json"})
         resp = conn.getresponse()
         assert resp.status == 200
