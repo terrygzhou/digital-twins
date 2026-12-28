@@ -14,8 +14,9 @@
 # Secrets are read from docker/.env (NEO4J_AUTH, QDRANT__SERVICE__API_KEY)
 # and ~/dt-custom/mail.env (--env-file), never hand-typed here.
 # KB_LLM__API_KEY has no file source (it was set by hand on first launch),
-# so it is carried over from the previous container when one exists, or
-# taken from the host environment KB_LLM__API_KEY.
+# so it is carried over from the previous container when one exists, taken
+# from the host environment, or falls back to the LiteLLM master key in
+# ~/.hermes/grafana-stack/litellm/config.yaml.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -68,6 +69,11 @@ if [ -z "$LLM_API_KEY" ] && docker inspect "$NAME" >/dev/null 2>&1; then
     --format '{{range .Config.Env}}{{println .}}{{end}}' \
     | sed -n 's/^KB_LLM__API_KEY=//p' | head -1)
 fi
+if [ -z "$LLM_API_KEY" ]; then
+  LLM_API_KEY=$(sed -n 's/^[[:space:]]*master_key:[[:space:]]*//p' \
+    "$HOME/.hermes/grafana-stack/litellm/config.yaml" 2>/dev/null | head -1)
+  [ -n "$LLM_API_KEY" ] && echo "KB_LLM__API_KEY: using LiteLLM master key fallback"
+fi
 
 # Newest gemini conversation db (replaces the captured DB_PATH).
 GEMINI_DB=$(ls -t "$HOME"/.gemini/antigravity/conversations/*.db 2>/dev/null | head -1 || true)
@@ -109,7 +115,7 @@ ENV_ARGS=(
   -e KB_SOURCES__PI__ENABLED=true
   -e KB_SOURCES__PI__EXTRA__SESSIONS_DIR=/home/terry/.pi/agent/sessions
   -e KB_SOURCES__FS__ENABLED=true
-  -e KB_SOURCES__FS__EXTRA__DIR=/home/terry/workspace/Obsidian Vault
+  -e "KB_SOURCES__FS__EXTRA__DIR=/home/terry/workspace/Obsidian Vault"
 )
 
 # Canonical Neo4j password from docker/.env (NEO4J_AUTH=neo4j/<pw>).
@@ -130,7 +136,7 @@ _qdrant_key=$(sed -n 's/^QDRANT__SERVICE__API_KEY=//p' "$ENV_FILE" | head -1)
 # prerequisites raises PrerequisiteError and aborts the WHOLE run, so never
 # flip a flag without its password.
 MAIL_ARGS=()
-if [ -f "$MAIL_ENV" ] && grep -qs '^GMAIL_APP_PASSWORD=.+' "$MAIL_ENV"; then
+if [ -f "$MAIL_ENV" ] && grep -qsE '^GMAIL_APP_PASSWORD=.+' "$MAIL_ENV"; then
   MAIL_ARGS+=(--env-file "$MAIL_ENV"
     -e KB_SOURCES__GMAIL__ENABLED=true
     -e KB_SOURCES__GMAIL__EXTRA__IMAP_HOST=imap.gmail.com)
@@ -138,7 +144,7 @@ if [ -f "$MAIL_ENV" ] && grep -qs '^GMAIL_APP_PASSWORD=.+' "$MAIL_ENV"; then
 else
   echo "WARN: gmail app password not in $MAIL_ENV — gmail left DISABLED"
 fi
-if [ -f "$MAIL_ENV" ] && grep -qs '^YMAIL_APP_PASSWORD=.+' "$MAIL_ENV"; then
+if [ -f "$MAIL_ENV" ] && grep -qsE '^YMAIL_APP_PASSWORD=.+' "$MAIL_ENV"; then
   MAIL_ARGS+=(--env-file "$MAIL_ENV"
     -e KB_SOURCES__YAHOO__ENABLED=true
     -e KB_SOURCES__YAHOO__EXTRA__IMAP_HOST=imap.mail.yahoo.com)
