@@ -332,6 +332,7 @@ def serve(db, host: str = "127.0.0.1", port: int = 8770,
 
 
 def main(db, service_account_email: str = "system", port: int = 8770,
+         host: str = "127.0.0.1",
          config: Any = None) -> None:
     """Run the HTTP MCP server until interrupted.
 
@@ -343,7 +344,7 @@ def main(db, service_account_email: str = "system", port: int = 8770,
     """
     if config is None:
         config = _loader.load()
-    server = serve(db, port=port,
+    server = serve(db, port=port, host=host,
                    service_account_email=service_account_email,
                    config=config)
     try:

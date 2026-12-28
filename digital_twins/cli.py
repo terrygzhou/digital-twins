@@ -772,7 +772,14 @@ def serve(port: int, tick_seconds: float) -> None:
 
 
 @cli.command()
-def web() -> None:
+@click.option("--bind", type=str, default=None,
+              help="Bind address for the web UI server. Defaults to the "
+                   "web.bind knob (127.0.0.1); use 0.0.0.0 for remote "
+                   "access.")
+@click.option("--port", type=int, default=None,
+              help="Override the web UI port. Defaults to the "
+                   "web.port knob.")
+def web(bind: str, port: int) -> None:
     """Start the web app (UI + /api/* REST surface).
 
     Loads config (pre_command), reads ``web.bind`` / ``web.port`` from the
@@ -784,8 +791,8 @@ def web() -> None:
     """
     pre_command()
     cfg = load()
-    bind = get(cfg, "web.bind")
-    port = int(get(cfg, "web.port"))
+    bind = bind if bind is not None else get(cfg, "web.bind")
+    port = port if port is not None else int(get(cfg, "web.port"))
 
     state_dir = Path(cfg["state_dir"])
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -827,7 +834,11 @@ def web() -> None:
 @click.option("--port", type=int, default=None,
               help="Port for the http transport. Defaults to the "
                    "mcp.port knob; ignored for stdio.")
-def serve_mcp(transport: str, port: int) -> None:
+@click.option("--host", type=str, default=None,
+              help="Bind address for the http transport. Defaults to the "
+                   "mcp.host knob (127.0.0.1); use 0.0.0.0 for remote "
+                   "access. Ignored for stdio.")
+def serve_mcp(transport: str, port: int, host: str) -> None:
     """Start the MCP server (serve-mcp).
 
     Runs the MCP tool server on the chosen transport:
@@ -869,13 +880,14 @@ def serve_mcp(transport: str, port: int) -> None:
                     f"serve-mcp: --port must be > 0 for the http transport "
                     f"(got {mcp_port})", err=True)
                 raise SystemExit(2)
+            mcp_host = host if host is not None else _get(cfg, "mcp.host")
             from digital_twins.mcp import http as mcp_http
             click.echo(
-                f"serve-mcp: http transport listening on 127.0.0.1:{mcp_port}",
+                f"serve-mcp: http transport listening on {mcp_host}:{mcp_port}",
                 err=True)
             try:
                 mcp_http.main(db, service_account_email=service_account_email,
-                              port=mcp_port, config=cfg)
+                              port=mcp_port, host=mcp_host, config=cfg)
             except KeyboardInterrupt:
                 pass
             finally:

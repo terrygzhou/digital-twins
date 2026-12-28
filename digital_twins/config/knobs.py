@@ -169,6 +169,12 @@ KNOBS: dict[str, dict] = {
         "env": "KB_MCP__SERVICE_ACCOUNT_EMAIL",
         "group": GROUP_MCP,
     },
+    "mcp.host": {
+        "type": "str",
+        "default": "127.0.0.1",
+        "env": "KB_MCP__HOST",
+        "group": GROUP_MCP,
+    },
 
     # --- Web ---
     "web.bind": {

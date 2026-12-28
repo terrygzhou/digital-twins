@@ -78,6 +78,7 @@ var document = {
 };
 function el(id) { return document.getElementById(id); }
 function showError() {}
+function clearError() {}
 function authHeaders() { return {}; }
 var SERVICE_KNOB = { qdrant: "url", neo4j: "url", llm: "endpoint", embedding: "endpoint" };
 var SERVICE_CREDENTIALS = {

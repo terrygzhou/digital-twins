@@ -252,6 +252,7 @@ KB Qdrant collection.
 |---|---|---|---|---|
 | scheduler.status_port | int | 8765 | KB_SCHEDULER__STATUS_PORT | TCP port for the scheduler status server; `0` disables the server. |
 | mcp.port | int | 8770 | KB_MCP__PORT | TCP port for the MCP (kb-mcp) service. |
+| mcp.host | str | 127.0.0.1 | KB_MCP__HOST | Address the MCP HTTP server binds to; use `0.0.0.0` for remote access. |
 | mcp.service_account_email | str | system | KB_MCP__SERVICE_ACCOUNT_EMAIL | Service-account address the MCP service runs as. |
 
 ## Web

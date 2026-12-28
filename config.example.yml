@@ -97,6 +97,7 @@ scheduler:
 # --- MCP ---
 mcp:
   port: 8770                      # env: KB_MCP__PORT
+  host: "127.0.0.1"               # address the MCP HTTP server binds to (localhost-only by default); use 0.0.0.0 for remote access  # env: KB_MCP__HOST
   service_account_email: system  # env: KB_MCP__SERVICE_ACCOUNT_EMAIL
 
 # --- Web ---

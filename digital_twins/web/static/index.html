@@ -7,6 +7,8 @@
   <link rel="stylesheet" href="static/style.css">
 </head>
 <body>
+  <a class="skip-link" href="#auth-view">Skip to content</a>
+  <h1 class="visually-hidden">digital-twins personal KB</h1>
   <header class="topbar">
     <span class="brand">digital-twins</span>
     <span id="session-user" class="session-user"></span>
@@ -14,7 +16,7 @@
   </header>
 
   <!-- ===================== auth section ===================== -->
-  <main id="auth-view">
+  <main id="auth-view" tabindex="-1">
     <div class="card">
       <h2>Sign in</h2>
       <form id="signin-form">
@@ -28,6 +30,13 @@
         <p class="hint">Lost the admin password? Re-run
           <code>digital-twins setup</code> — it re-prints the bootstrap
           credentials (the plaintext file is deleted on first sign-in).</p>
+        <p class="hint">Forgot the password?</p>
+        <div class="row">
+          <button type="button" class="btn ghost"
+              id="load-credentials-btn">Load credentials</button>
+        </div>
+        <p id="credentials-error" class="error" role="alert"></p>
+        <p id="credentials-note" class="hint" hidden></p>
         <p id="signin-error" class="error" role="alert"></p>
       </form>
     </div>
@@ -80,6 +89,7 @@
         Point count: <strong id="point-count">…</strong>
         <button id="refresh-points-btn" class="btn ghost small">Refresh</button>
       </p>
+      <p id="points-error" class="error" role="alert"></p>
 
       <div class="row">
         <input type="search" id="search-query"
@@ -87,20 +97,20 @@
         <button id="search-btn" class="btn primary">Search</button>
       </div>
       <p id="search-error" class="error" role="alert"></p>
-      <div id="search-results" class="results"></div>
+      <div id="search-results" class="results" role="status"></div>
 
       <hr>
 
       <div class="row">
         <label class="inline">Source
-          <select id="ingest-source" aria-label="Source to ingest">
+          <select id="ingest-source">
             <option value="all">All enabled sources</option>
           </select>
         </label>
         <button id="ingest-btn" class="btn primary">Trigger ingestion</button>
       </div>
       <p id="ingest-error" class="error" role="alert"></p>
-      <p id="ingest-result" class="hint"></p>
+      <p id="ingest-result" class="hint" role="status"></p>
 
       <hr>
 
@@ -118,7 +128,7 @@
         <button id="chat-btn" class="btn primary">Send</button>
       </div>
       <p id="chat-error" class="error" role="alert"></p>
-      <div id="chat-answer" class="results"></div>
+      <div id="chat-answer" class="results" role="status"></div>
     </section>
 
     <p id="config-role-hint" class="hint" hidden>
@@ -142,9 +152,10 @@
       <div id="services-rows" class="services-rows"></div>
     </section>
     <section class="card channels-panel" id="channels-panel" hidden>
-      <h2>Ingestion channels (admin only)
+      <h2>Ingestion channels (admin only)</h2>
+      <div class="row">
         <button id="channels-refresh-btn" class="btn ghost small">Refresh</button>
-      </h2>
+      </div>
       <p class="hint">
         Save writes to <code>kb.local.yml</code>; active
         <code>KB_SOURCES__*</code> environment variables shadow the saved
@@ -181,6 +192,15 @@
         node.textContent = "Could not reach the server — is " +
           "digital-twins web running?";
       }
+    }
+
+    // Clears an error slot without the silent-failure fallback message. Use at
+    // the top of an async handler to drop a stale error before the request
+    // round-trips; showError(slot, null) is reserved for genuine catch paths
+    // where the "could not reach the server" message is the correct one.
+    function clearError(slot) {
+      var node = el(slot);
+      if (node) node.textContent = "";
     }
 
     function authHeaders() {
@@ -257,12 +277,12 @@
           el("point-count").textContent =
             ok ? String(data.count) : "unavailable";
           if (!ok && data && data.error) {
-            showError("search-error", data);
+            showError("points-error", data);
           }
         })
         .catch(function () {
           el("point-count").textContent = "unavailable";
-          showError("search-error", { error: "network error" });
+          showError("points-error", { error: "network error" });
         });
     }
 
@@ -297,7 +317,7 @@
 
     function doSignin(event, creds) {
       event.preventDefault();
-      el("signin-error").textContent = "";
+      clearError("signin-error");
       var email = creds ? creds.email : el("signin-email").value;
       var password = creds ? creds.password : el("signin-password").value;
       var body = JSON.stringify({
@@ -328,7 +348,7 @@
 
     function doSignup(event) {
       event.preventDefault();
-      el("signup-error").textContent = "";
+      clearError("signup-error");
       var email = el("signup-email").value;
       var password = el("signup-password").value;
       var body = JSON.stringify({ email: email, password: password });
@@ -371,7 +391,7 @@
       event.preventDefault();
       var q = el("search-query").value.trim();
       if (!q) return;
-      showError("search-error", null);
+      clearError("search-error");
       el("search-results").textContent = "Searching…";
       fetch("/api/kb/search", {
         method: "POST",
@@ -419,7 +439,7 @@
 
     function doIngest() {
       var source = el("ingest-source").value;
-      showError("ingest-error", null);
+      clearError("ingest-error");
       el("ingest-result").textContent = "Running…";
       var payload = source === "all" ? {} : { source: source };
       fetch("/api/ingest/run", {
@@ -448,7 +468,7 @@
     function doChat() {
       var q = el("chat-query").value.trim();
       if (!q) return;
-      showError("chat-error", null);
+      clearError("chat-error");
       el("chat-answer").textContent = "…";
       fetch("/api/kb/chat", {
         method: "POST",
@@ -657,7 +677,7 @@
 
     function saveService(service, input, credInputs) {
       var value = input.value.trim();
-      showError("services-error", null);
+      clearError("services-error");
       var section = {};
       section[SERVICE_KNOB[service]] = value;
       // 011 FR-003: fold in the non-empty credential inputs only.
@@ -915,8 +935,7 @@
         section.extra = { imap_host: hostInp.value };
       }
       body[name] = section;
-      var prevError = el("channels-error");
-      prevError.textContent = "";
+clearError("channels-error");
       fetch("/api/config/channels", {
         method: "POST",
         headers: authHeaders(),
@@ -938,6 +957,37 @@
     }
 
     el("channels-refresh-btn").addEventListener("click", loadChannels);
+
+    // Load the setup-written admin bootstrap credentials
+    // (admin-credentials.txt) into the sign-in form. The endpoint is
+    // bearer-gated and admin-only (EYWA-402 / F-01); it 404s when the
+    // file has been deleted after first login.
+    function doLoadCredentials() {
+      clearError("credentials-error");
+      el("credentials-note").hidden = true;
+      fetch("/api/auth/credentials", { headers: authHeaders() }).then(function (r) {
+        return r.json().catch(function () { return null; });
+      }).then(function (data) {
+        if (!data) {
+          showError("credentials-error", null);
+          return;
+        }
+        if (data.error) {
+          el("credentials-error").textContent =
+            data.error + (data.remediation ? " \u2014 " + data.remediation : "");
+          return;
+        }
+        el("signin-email").value = data.email || "";
+        el("signin-password").value = data.password || "";
+        if (data.note) {
+          el("credentials-note").textContent = data.note;
+          el("credentials-note").hidden = false;
+        }
+      })
+      .catch(function () {
+        showError("credentials-error", null);
+      });
+    }
 
     // ---- dashboard left column (read-only admin overview panels) --------
     //
@@ -1119,6 +1169,7 @@
     el("signin-form").addEventListener("submit", doSignin);
     el("signup-form").addEventListener("submit", doSignup);
     el("signout-btn").addEventListener("click", doSignout);
+    el("load-credentials-btn").addEventListener("click", doLoadCredentials);
     el("refresh-points-btn").addEventListener("click", refreshPoints);
     el("search-btn").addEventListener("click", doSearch);
     el("search-query").addEventListener("keydown", function (e) {

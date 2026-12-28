@@ -499,7 +499,7 @@ def _serve_mcp_invoke(monkeypatch, transport, captured, tmp_path):
                             raising=False)
     else:  # http
         def fake_http_main(db_, service_account_email="system",
-                           port=8770, config=None):
+                           port=8770, host="127.0.0.1", config=None):
             captured.append(("http", config, port))
         monkeypatch.setattr(http_mod, "main", fake_http_main,
                             raising=False)
