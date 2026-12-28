@@ -87,3 +87,9 @@ storage/
 .dt-verify/
 .llm_wiki-research
 .llmwiki-research
+
+# local infra data (bind-mounted Qdrant/Neo4j)
+docker/storage/
+docker/neo4j-data/
+docker/snapshots/
+docker/.env

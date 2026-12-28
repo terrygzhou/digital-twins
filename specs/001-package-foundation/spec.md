@@ -135,29 +135,19 @@ and stamped tag, and that it fails fast when its prerequisite is absent.
 
 ### Functional Requirements
 
-- **FR-001** (US1): The tool MUST be installable as an installable unit under a stable name (e.g. `digital-twins`) such that installation on a clean host yields a working command-line tool.
-- **FR-002** (US1, US4): The package MUST declare all runtime dependencies — supported runtime range, vector-store client, graph-store client, embedding model, and any session-store/email libraries — in a machine-readable manifest. No implicit dependency on files outside the package.
-- **FR-003** (US1): The package MUST ship a first-run initializer that: prompts for (or reads from config) the vector-store, graph-store, and LLM endpoints; creates the local state directory and account database; writes a starter config with sane defaults (all sources disabled); runs the health validation; and reports health.
-- **FR-004** (US1): The package MUST be self-contained at runtime: no script may live outside the installed package. The host-specific baseline scripts are absorbed into (or reimplemented inside) the package so a fresh install works with zero host-specific files.
-- **FR-005** (US4): The package MUST expose a machine-readable version command and ship a changelog so users can track upgrades.
-- **FR-006** (US2, US3): All configuration MUST resolve through a four-layer precedence: process environment / env file → machine-local file (untracked) → committed defaults file → built-in defaults. A fresh install MUST start with every source disabled.
-- **FR-007** (US5): Every ingestion source MUST be a named, configurable source carrying a capability declaration: required agent-runtime, required credential, and the source tag/prefix it stamps on ingested records.
-- **FR-008** (US2, US5): Enabling a source without its declared prerequisite MUST fail fast with a clear error naming the missing prerequisite — never a silent zero-item ingest (at both enable-time and run-time).
-- **FR-009** (US3): The package MUST ship an example configuration and an example environment file documenting every configurable knob, grouped by source. No knob may exist that is not documented.
-- **FR-010** (US4): The tool MUST detect a mismatch between the configured embedding model and the target collection's existing vector dimension and hard-fail with a remediation message (re-embed, or point at a new collection).
-- **FR-011** (US5): Users MUST be able to add new (custom) sources via configuration, following the channel-extension pattern, without a package update.
-- **FR-012** (US4): An in-place upgrade MUST preserve the local state directory, account database, and configuration; any schema migration MUST complete before new code starts.
-- **FR-013** (US2): No host-specific path, username, or install location MAY appear in shipped code, config defaults, or documentation; all such values resolve through the config layer at runtime.
-
-### Requirement Traceability
-
-| User Story | Functional Requirements | Acceptance Scenarios |
-|------------|------------------------|----------------------|
-| US1 | FR-001, FR-002, FR-003, FR-004 | User Story 1 Acceptance Scenarios |
-| US2 | FR-006, FR-008, FR-013 | User Story 2 Acceptance Scenarios |
-| US3 | FR-006, FR-009 | User Story 3 Acceptance Scenarios |
-| US4 | FR-002, FR-005, FR-010, FR-012 | User Story 4 Acceptance Scenarios |
-| US5 | FR-007, FR-008, FR-011 | User Story 5 Acceptance Scenarios |
+- **FR-001**: The tool MUST be installable as an installable unit under a stable name (e.g. `digital-twins`) such that installation on a clean host yields a working command-line tool.
+- **FR-002**: The package MUST declare all runtime dependencies — supported runtime range, vector-store client, graph-store client, embedding model, and any session-store/email libraries — in a machine-readable manifest. No implicit dependency on files outside the package.
+- **FR-003**: The package MUST ship a first-run initializer that: prompts for (or reads from config) the vector-store, graph-store, and LLM endpoints; creates the local state directory and account database; writes a starter config with sane defaults (all sources disabled); runs the health validation; and reports health.
+- **FR-004**: The package MUST be self-contained at runtime: no script may live outside the installed package. The host-specific baseline scripts are absorbed into (or reimplemented inside) the package so a fresh install works with zero host-specific files.
+- **FR-005**: The package MUST expose a machine-readable version command and ship a changelog so users can track upgrades.
+- **FR-006**: All configuration MUST resolve through a four-layer precedence: process environment / env file → machine-local file (untracked) → committed defaults file → built-in defaults. A fresh install MUST start with every source disabled.
+- **FR-007**: Every ingestion source MUST be a named, configurable source carrying a capability declaration: required agent-runtime, required credential, and the source tag/prefix it stamps on ingested records.
+- **FR-008**: Enabling a source without its declared prerequisite MUST fail fast with a clear error naming the missing prerequisite — never a silent zero-item ingest (at both enable-time and run-time).
+- **FR-009**: The package MUST ship an example configuration and an example environment file documenting every configurable knob, grouped by source. No knob may exist that is not documented.
+- **FR-010**: The tool MUST detect a mismatch between the configured embedding model and the target collection's existing vector dimension and hard-fail with a remediation message (re-embed, or point at a new collection).
+- **FR-011**: Users MUST be able to add new (custom) sources via configuration, following the channel-extension pattern, without a package update.
+- **FR-012**: An in-place upgrade MUST preserve the local state directory, account database, and configuration; any schema migration MUST complete before new code starts.
+- **FR-013**: No host-specific path, username, or install location MAY appear in shipped code, config defaults, or documentation; all such values resolve through the config layer at runtime.
 
 ### Key Entities *(include if feature involves data)*
 

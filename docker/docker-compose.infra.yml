@@ -1,0 +1,65 @@
+# digital-twins infrastructure (migrated 2026-12-28 from personal-kb/docker) — Qdrant + Neo4j ONLY (no kb-web).
+#
+# This is the dependency of a fresh host: if you have no Qdrant / Neo4j
+# installed anywhere, start just these two backends:
+#
+#     docker compose -f docker/docker-compose.infra.yml up -d
+#
+# or, from the repo root (recommended — it probes, starts, and health-waits):
+#
+#     kb bootstrap
+#
+# Same pinned images, ports, and data dirs as docker/docker-compose.yml, so
+# the two files are interchangeable: bootstrap the backends with this file,
+# then add kb-web later via the full file if you ever need the container.
+#
+# Neo4j auth: set NEO4J_AUTH=neo4j/<password> before `up` (or rely on the
+# default below, which matches NEO4J_PASSWORD in .env.example). The password
+# MUST match NEO4J_PASSWORD in your .env — kb resolves all connection params
+# through kb/config.py.
+
+services:
+  qdrant:
+    # Pinned to the server version this project was built against (1.18.0).
+    # qdrant-client 1.19 supports it (scripts connect with check_compatibility=False).
+    image: qdrant/qdrant:v1.18.0
+    container_name: qdrant
+    restart: always
+    ports:
+      - "127.0.0.1:6333:6333"
+      - "127.0.0.1:6334:6334"
+    volumes:
+      - ./storage:/qdrant/storage
+      - ./snapshots:/qdrant/snapshots
+    environment:
+      # task-3 gate 2: shared-box service key. Empty default keeps the box
+      # keyless (current state); set QDRANT__SERVICE__API_KEY in .env to
+      # enable per-tenant scoped access pre-cutover.
+      - QDRANT__SERVICE__API_KEY=${QDRANT__SERVICE__API_KEY:-}
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo >/dev/tcp/localhost/6333"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  neo4j:
+    # Pinned for reproducible deploys (matches the 5.26.x line in use).
+    image: neo4j:5.26
+    container_name: neo4j
+    restart: unless-stopped
+    ports:
+      - "7474:7474" # HTTP
+      - "7687:7687" # Bolt
+    volumes:
+      - ./neo4j-data:/data
+    environment:
+      # Set NEO4J_AUTH=neo4j/your_password in .env (or the environment) before `up`.
+      - NEO4J_AUTH=${NEO4J_AUTH:-neo4j/change_me_now}
+      - NEO4J_PLUGINS=["graph-data-science"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo >/dev/tcp/localhost/7687"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
