@@ -1,7 +1,13 @@
+# Reference / all-in-one example only — NOT the live deployment on this host.
+# Qdrant and Neo4j image pins are aligned with the canonical
+# docker/docker-compose.infra.yml (qdrant/qdrant:v1.18.0, neo4j:5.26).
+# The live deployment uses docker/docker-compose.infra.yml for Qdrant + Neo4j
+# plus scripts/redeploy.sh for the app image; use this file only as a
+# standalone reference example.
 version: "3.8"
 services:
   qdrant:
-    image: qdrant/qdrant:v1.20.0
+    image: qdrant/qdrant:v1.18.0
     volumes:
       - qdrant-data:/qdrant/storage
     healthcheck:
@@ -11,7 +17,7 @@ services:
       retries: 10
 
   neo4j:
-    image: neo4j/neo4j:5.18-community
+    image: neo4j:5.26
     environment:
       NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD}
     volumes:
@@ -124,7 +130,7 @@ services:
 
   digital-twins:
     build: .
-    image: digital-twins:0.10.0
+    image: digital-twins:1.0.0
     environment:
       KB_QDRANT__URL: "http://${QDRANT_HOST:-qdrant}:6333"
       KB_NEO4J__URL: "bolt://${NEO4J_HOST:-neo4j}:7687"
