@@ -40,6 +40,14 @@ from .registry import MCPContext
 from ..config import loader as _loader
 
 
+# EYWA-419 / N-03: cap JSON request bodies, mirroring the web fix
+# (``web/app.py::_MAX_JSON_BODY_BYTES``, 1 MiB). A declared
+# ``Content-Length`` above the cap is rejected with 413 *before* any
+# bytes are buffered, so a client cannot make the handler read an
+# unbounded body.
+_MAX_JSON_BODY_BYTES = 1024 * 1024
+
+
 # ---------------------------------------------------------------------------
 # thread-safe db (015 / BUG-02)
 # ---------------------------------------------------------------------------
@@ -196,6 +204,11 @@ def _build_handler_cls(db, service_account_email: str,
                 length = int(self.headers.get("Content-Length", "0"))
             except (TypeError, ValueError):
                 length = 0
+            if length > _MAX_JSON_BODY_BYTES:
+                self._send(413, {"ok": False,
+                                 "error": {"code": "body_too_large",
+                                           "message": "request body too large"}})
+                return
             raw = self.rfile.read(length) if length > 0 else b""
             try:
                 request = json.loads(raw.decode("utf-8")) if raw else None

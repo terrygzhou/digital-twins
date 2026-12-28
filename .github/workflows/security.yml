@@ -18,9 +18,9 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: [self-hosted, pop-os]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Trivy (deps, secrets, IaC) — blocking gate
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -37,7 +37,7 @@ jobs:
           trivyignores: .trivyignore
           skip-dirs: node_modules,.venv,dist,build,target
       - name: Upload SARIF to code scanning
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
         with:
           sarif_file: trivy-results.sarif
           category: trivy
@@ -47,7 +47,7 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: [self-hosted, pop-os]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
       # gitleaks-action leaves /tmp/gitleaks.tmp (and its tarball) behind on
@@ -56,7 +56,7 @@ jobs:
       # scanning (EYWA-402). Clear stale artifacts first.
       - name: Clean stale gitleaks artifacts
         run: rm -f /tmp/gitleaks.tmp /tmp/gitleaks-*.tar.gz
-      - uses: gitleaks/gitleaks-action@v2
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
         if: github.event_name == 'push' || github.event_name == 'pull_request'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -74,6 +74,8 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         run: |
           curl -sSfL -o /tmp/gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          # Verify the download against the release checksums (EYWA-419 / N-05).
+          printf '%s  %s\n' '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb' '/tmp/gitleaks.tar.gz' | sha256sum -c -
           tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
           /tmp/gitleaks detect --redact -v --exit-code=2 --report-format=sarif --report-path=results.sarif --log-opts=HEAD --config gitleaks.toml
 
@@ -82,9 +84,9 @@ jobs:
     if: github.event_name == 'schedule'
     runs-on: [self-hosted, pop-os]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Trivy sweep incl. MEDIUM (non-blocking)
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .

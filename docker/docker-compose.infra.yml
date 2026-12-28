@@ -13,8 +13,8 @@
 # the two files are interchangeable: bootstrap the backends with this file,
 # then add kb-web later via the full file if you ever need the container.
 #
-# Neo4j auth: set NEO4J_AUTH=neo4j/<password> before `up` (or rely on the
-# default below, which matches NEO4J_PASSWORD in .env.example). The password
+# Neo4j auth: set NEO4J_AUTH=neo4j/<password> before `up` — there is no
+# default; `config` fails fast when it is unset. The password
 # MUST match NEO4J_PASSWORD in your .env — kb resolves all connection params
 # through kb/config.py.
 
@@ -49,13 +49,15 @@ services:
     container_name: neo4j
     restart: unless-stopped
     ports:
-      - "7474:7474" # HTTP
-      - "7687:7687" # Bolt
+      # Loopback only (EYWA-419 / N-02): Neo4j is not intended to be
+      # reachable remotely — same treatment as Qdrant above.
+      - "127.0.0.1:7474:7474" # HTTP
+      - "127.0.0.1:7687:7687" # Bolt
     volumes:
       - ./neo4j-data:/data
     environment:
       # Set NEO4J_AUTH=neo4j/your_password in .env (or the environment) before `up`.
-      - NEO4J_AUTH=${NEO4J_AUTH:-neo4j/change_me_now}
+      - NEO4J_AUTH=${NEO4J_AUTH:?NEO4J_AUTH must be set in .env}
       - NEO4J_PLUGINS=["graph-data-science"]
     healthcheck:
       # Auth-aware (not just TCP): "healthy" means the current NEO4J_AUTH
