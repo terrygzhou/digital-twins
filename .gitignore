@@ -91,5 +91,6 @@ storage/
 # local infra data (bind-mounted Qdrant/Neo4j)
 docker/storage/
 docker/neo4j-data/
+docker/neo4j-data.bak-*/
 docker/snapshots/
 docker/.env

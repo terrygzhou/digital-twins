@@ -58,7 +58,11 @@ services:
       - NEO4J_AUTH=${NEO4J_AUTH:-neo4j/change_me_now}
       - NEO4J_PLUGINS=["graph-data-science"]
     healthcheck:
-      test: ["CMD", "bash", "-c", "echo >/dev/tcp/localhost/7687"]
+      # Auth-aware (not just TCP): "healthy" means the current NEO4J_AUTH
+      # password actually logs in. NEO4J_AUTH only applies on first start,
+      # so a stale data dir needs `neo4j-admin dbms set-initial-password`
+      # before first boot (or a data-dir reset) — see docker/.env.
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_AUTH#*/}\" \"RETURN 1;\""]
       interval: 30s
       timeout: 10s
       retries: 5
