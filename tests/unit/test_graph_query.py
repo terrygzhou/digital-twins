@@ -130,6 +130,59 @@ class TestFr7GuardGraphQuery:
                 fake, "a", tenant_install=True,
                 config={"neo4j": {"edition": "community"}})
 
+class TestExpandEntities:
+    """EYWA-405: channel-scoped Entity expansion via MENTIONED."""
+
+    def test_unscoped_uses_expand_entities_query(self):
+        fake = StubNeo4j()
+        graph_query.expand_entities(fake, "a", limit=2)
+        queries = [q for q, _ in fake.run_calls]
+        assert any(graph_query.EXPAND_ENTITIES in q for q in queries), queries
+        params = [p for q, p in fake.run_calls if "MENTIONED" in q]
+        assert params[0].get("hit") == "a" and params[0].get("limit") == 2
+
+    def test_unscoped_returns_entity_rows(self):
+        fake = StubNeo4j()
+        fake.stub_rows = [{"name": "Alice", "type": "person",
+                           "channel": "fs", "channels": ["fs"],
+                           "desc": "CEO"}]
+        assert graph_query.expand_entities(fake, "a")[0]["name"] == "Alice"
+
+    def test_community_scoped_uses_scoped_query_with_channels(self):
+        fake = StubNeo4j()
+        fake._address = "bolt://host:7687"
+        graph_query.expand_entities(
+            fake, "a", tenant_install=True,
+            config={"neo4j": {"edition": "community",
+                              "channel_scope": "kb-pk"}})
+        queries = [q for q, _ in fake.run_calls]
+        assert any(graph_query.EXPAND_ENTITIES_SCOPED in q for q in queries), queries
+        params = [p for q, p in fake.run_calls if "MENTIONED" in q]
+        assert params[0].get("channels") == ["kb-pk"]
+        # Scoped query filters hit AND entity channel set, with a
+        # scalar-only fallback for pre-backfill stamps.
+        assert "hit.channel IN $channels" in graph_query.EXPAND_ENTITIES_SCOPED
+        assert "coalesce(e.channels" in graph_query.EXPAND_ENTITIES_SCOPED
+
+    def test_community_scopeless_rejected(self):
+        fake = StubNeo4j()
+        fake._address = "bolt://host:7687"
+        with pytest.raises(ConfigError, match="channel_scope|channel"):
+            graph_query.expand_entities(
+                fake, "a", tenant_install=True,
+                config={"neo4j": {"edition": "community"}})
+
+    def test_enterprise_with_db_pin_uses_unscoped(self):
+        fake = StubNeo4j()
+        fake._address = "bolt://host:7687?db=kb-pk"
+        graph_query.expand_entities(
+            fake, "a", tenant_install=True,
+            config={"neo4j": {"edition": "enterprise"}})
+        queries = [q for q, _ in fake.run_calls]
+        assert any(graph_query.EXPAND_ENTITIES in q for q in queries)
+        assert not any(graph_query.EXPAND_ENTITIES_SCOPED in q
+                       for q in queries)
+
     def test_guard_not_triggered_when_tenant_install_false(self):
         """When tenant_install=False, the guard is not invoked."""
         fake = StubNeo4j()

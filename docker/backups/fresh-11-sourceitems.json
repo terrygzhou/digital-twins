@@ -1,0 +1,112 @@
+[
+  {
+    "labels": [
+      "SourceItem"
+    ],
+    "properties": {
+      "item_id": "Agentic/INDEX.md",
+      "channel": "fs",
+      "content_hash": "bcfd8ee722cfb4484d1985597832e6275c49854f559dac298f4ab89dbe96d4b8"
+    }
+  },
+  {
+    "labels": [
+      "SourceItem"
+    ],
+    "properties": {
+      "item_id": "Agentic/agents/oss-study/2026-12-24-deep-live-cam.md",
+      "channel": "fs",
+      "content_hash": "02df896efa56a933aa2377d732f8841affb7fbd7769578ace3116b9a537cdb1e"
+    }
+  },
+  {
+    "labels": [
+      "SourceItem"
+    ],
+    "properties": {
+      "item_id": "Agentic/agents/oss-study/2026-12-24-reverse-api-engineer.md",
+      "channel": "fs",
+      "content_hash": "a41641795daee1dd2162a0c02470f4fc95a4d24fb023896194bdac5797338017"
+    }
+  },
+  {
+    "labels": [
+      "SourceItem"
+    ],
+    "properties": {
+      "item_id": "default/local-d1e783857dcfba40ce215ccfd217739e9fccd3ccfa1bbeed82a276d94f9c6e0b",
+      "channel": "hermesprofiles",
+      "content_hash": "c7bd9de0fdd5f8edd0045843980fbb61ed1ddef12afb0173348a51efbe9a9720"
+    }
+  },
+  {
+    "labels": [
+      "SourceItem"
+    ],
+    "properties": {
+      "item_id": "default/20261227_174511_2ec966f1",
+      "channel": "hermesprofiles",
+      "content_hash": "ed3fb256aea646b8c854a5564c77f7476738fed8884fc9e1f4390a16693cd1d7"
+    }
+  },
+  {
+    "labels": [
+      "SourceItem"
+    ],
+    "properties": {
+      "item_id": "<625501728.20287.1788897716681@marketo-platform--email-sender-prod-batch-cluster-5d777f45fc7zp>",
+      "channel": "yahoo",
+      "content_hash": "133a285d53c2c34f140f49ed99c565d0306ab494503265559ae993746daf458e"
+    }
+  },
+  {
+    "labels": [
+      "SourceItem"
+    ],
+    "properties": {
+      "item_id": "<91c05e61-98b8-4641-b952-a407ba13e90b@facebookmail.com>",
+      "channel": "yahoo",
+      "content_hash": "4151face878d0baed063a7e658046f2494b78758930bab44470ffd9eef77f053"
+    }
+  },
+  {
+    "labels": [
+      "SourceItem"
+    ],
+    "properties": {
+      "item_id": "<b7b79819-68cd-4320-ac6e-208317b2534f@iad4s12mta1776.xt.local>",
+      "channel": "yahoo",
+      "content_hash": "b9c249d943ac853cfe791743e34af0d9a8f147e8cf9b0b626611133f0db989fd"
+    }
+  },
+  {
+    "labels": [
+      "SourceItem"
+    ],
+    "properties": {
+      "item_id": "13ff49c1-5e1d-4df8-a003-7ae609f64434",
+      "channel": "dsh",
+      "content_hash": "e8d69357495200ebe479d20670812fe113f7edc257dfb590a9de319ba4cae595"
+    }
+  },
+  {
+    "labels": [
+      "SourceItem"
+    ],
+    "properties": {
+      "item_id": "bec5efb2-c7e5-4418-a059-89e3bf10864c",
+      "channel": "dsh",
+      "content_hash": "780954dc866c96b5256045a8cb1ba975d9169dc3fb51f2225fd614d785696d74"
+    }
+  },
+  {
+    "labels": [
+      "SourceItem"
+    ],
+    "properties": {
+      "item_id": "df3096f0-ba65-4370-a1ae-c4f3a1766151",
+      "channel": "dsh",
+      "content_hash": "33d2a8247ea1488b1af7329ac092ea0717856679b20e712797157b881a594a3f"
+    }
+  }
+]

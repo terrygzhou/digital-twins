@@ -97,6 +97,30 @@ PROVENANCE_SCOPED = (
     "si.content_hash AS content_hash"
 )
 
+# --- EYWA-405: Entity expansion (MENTIONED from a SourceItem hit) -----------
+# Entities carry channel provenance (``e.channels`` = sorted distinct
+# channels of their MENTIONED-by SourceItems; ``e.channel`` = scalar only
+# when single-channel — see entities.backfill_channels /
+# ENTITY_CHANNEL_STAMP). The unscoped expansion returns every entity the
+# hit mentions; the scoped one requires the hit itself AND the entity
+# (via its channel set, falling back to a legacy scalar-only stamp) to
+# intersect the caller's channel scope, so a multi-channel entity is
+# visible to every tenant whose scope touches one of its channels.
+EXPAND_ENTITIES = (
+    "MATCH (hit:SourceItem {item_id: $hit})-[m:MENTIONED]->(e:Entity) "
+    "RETURN e.name AS name, e.type AS type, e.channel AS channel, "
+    "e.channels AS channels, e.desc AS desc LIMIT $limit"
+)
+
+EXPAND_ENTITIES_SCOPED = (
+    "MATCH (hit:SourceItem {item_id: $hit})-[m:MENTIONED]->(e:Entity) "
+    "WHERE hit.channel IN $channels AND any(x IN coalesce(e.channels, "
+    "CASE WHEN e.channel IS NOT NULL THEN [e.channel] ELSE [] END) "
+    "WHERE x IN $channels) "
+    "RETURN e.name AS name, e.type AS type, e.channel AS channel, "
+    "e.channels AS channels, e.desc AS desc LIMIT $limit"
+)
+
 
 def _resolve_tenant_read(neo4j, caller: str,
                          config: dict | None,
@@ -218,6 +242,42 @@ def provenance(neo4j, item_id: str, tenant_install: bool = False,
         with neo4j.session() as session:
             rows = session.run(PROVENANCE, hit=item_id).data()
     return dict(rows[0]) if rows else None
+
+
+def expand_entities(neo4j, item_id: str, limit: int = 5,
+                    tenant_install: bool = False,
+                    config: dict | None = None,
+                    channel_scope=None) -> list[dict]:
+    """Return entities MENTIONED by one ``SourceItem`` (EYWA-405).
+
+    Rows carry ``{"name", "type", "channel", "channels", "desc"}`` —
+    ``channel`` is the scalar only for single-channel entities,
+    ``channels`` is the full provenance set (``[]`` when unattributable).
+
+    *tenant_install* mirrors :func:`expand_relatives`: Enterprise runs
+    the unscoped query behind the ``?db=`` pin (the database is the
+    boundary); Community requires a resolved channel scope and runs
+    ``EXPAND_ENTITIES_SCOPED``, so a hit outside the scope — or an
+    entity whose channel set does not intersect the scope — returns
+    nothing. Without ``tenant_install`` every MENTIONED entity is
+    returned. Raises :class:`~digital_twins.config.schema.ConfigError`
+    when the required isolation mechanism is missing.
+    """
+    scoped = False
+    channels: list = []
+    if tenant_install:
+        scoped, channels = _resolve_tenant_read(
+            neo4j, "expand_entities", config, channel_scope)
+    if scoped:
+        with neo4j.session() as session:
+            rows = session.run(
+                EXPAND_ENTITIES_SCOPED,
+                hit=item_id, limit=limit, channels=channels).data()
+    else:
+        with neo4j.session() as session:
+            rows = session.run(
+                EXPAND_ENTITIES, hit=item_id, limit=limit).data()
+    return [dict(r) for r in rows]
 
 
 

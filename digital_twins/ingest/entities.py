@@ -48,11 +48,13 @@ __all__ = [
     "DOMAIN_PREDICATES",
     "DOMAIN_PROMPT_VERSION",
     "DOMAIN_EXTRACTION_PROMPT",
+    "ENTITY_CHANNEL_STAMP",
     "ExtractionError",
     "prompt_version",
     "extract",
     "supersede",
     "materialize",
+    "backfill_channels",
     "drop",
 ]
 
@@ -353,6 +355,31 @@ def extract(text: str, *, title: str = "", cfg: dict | None = None) -> dict:
 # ── Neo4j materialisation ────────────────────────────────────────────────────
 
 
+# EYWA-405: Entity channel provenance. One channel model, shared with
+# SourceItem: ``e.channels`` is the sorted distinct set of channels whose
+# SourceItems MENTION the entity; ``e.channel`` is the scalar shortcut,
+# set only when that set has exactly one member (multi-channel entities
+# carry no scalar, so a ``e.channel IN $channels`` check never silently
+# picks one of several). An entity with no MENTIONED provenance gets
+# ``e.channels = []`` (unattributable / quarantined) — present-but-empty,
+# distinct from the un-backfilled state of having no ``channels`` at all.
+# The stamp unions (never replaces) so re-ingesting an entity from a
+# second channel widens the set and drops the scalar.
+ENTITY_CHANNEL_STAMP = (
+    "MATCH (e:Entity {name: $name, type: $type}) "
+    "SET e.channels = CASE "
+    "WHEN $channel IN coalesce(e.channels, "
+    "CASE WHEN e.channel IS NOT NULL THEN [e.channel] ELSE [] END) "
+    "THEN coalesce(e.channels, "
+    "CASE WHEN e.channel IS NOT NULL THEN [e.channel] ELSE [] END) "
+    "ELSE coalesce(e.channels, "
+    "CASE WHEN e.channel IS NOT NULL THEN [e.channel] ELSE [] END) "
+    "+ [$channel] END "
+    "REMOVE e.channel "
+    "WITH e WHERE size(e.channels) = 1 SET e.channel = e.channels[0]"
+)
+
+
 def _now() -> str:
     """UTC ISO-8601 timestamp for edge/node bookkeeping fields."""
     return datetime.now(UTC).isoformat()
@@ -448,6 +475,13 @@ def materialize(
             "e.desc = CASE WHEN $desc <> '' THEN $desc ELSE e.desc END",
             name=name, type=etype, desc=desc, now=now,
         )
+        # EYWA-405: stamp channel provenance from this item's channel so
+        # new entities do not re-accumulate unchannelled. Union-add, so
+        # an entity first seen in one channel and later in another
+        # becomes multi-channel (scalar dropped) instead of overwritten.
+        if channel:
+            _run(driver, ENTITY_CHANNEL_STAMP,
+                 name=name, type=etype, channel=channel)
 
     # Step 2: SourceItem MERGE
     _run(
@@ -508,6 +542,81 @@ def materialize(
         "entities": entities_written,
         "mentioned": mentioned_written,
         "relations": relations_written,
+    }
+
+
+_BACKFILL_READ = (
+    "MATCH (e:Entity) "
+    "OPTIONAL MATCH (si:SourceItem)-[:MENTIONED]->(e) "
+    "WHERE si.channel IS NOT NULL "
+    "WITH e, collect(DISTINCT si.channel) AS chans "
+    "RETURN e.name AS name, e.type AS type, chans AS channels"
+)
+
+_BACKFILL_WRITE = (
+    "UNWIND $rows AS row "
+    "MATCH (e:Entity {name: row.name, type: row.type}) "
+    "SET e.channels = row.channels "
+    "REMOVE e.channel "
+    "WITH e, row WHERE size(row.channels) = 1 "
+    "SET e.channel = row.channels[0]"
+)
+
+
+def backfill_channels(driver, *, dry_run: bool = True,
+                      batch_size: int = 1000) -> dict:
+    """Backfill ``Entity`` channel provenance from MENTIONED provenance.
+
+    EYWA-405: every Entity's channel set is derived from the distinct
+    ``channel`` values of the ``SourceItem`` nodes that ``MENTIONED`` it
+    (all edges, including superseded ones — supersession is a re-extract
+    of the same item, not a change of provenance). Single-channel
+    entities get both ``e.channel`` (scalar, same model as SourceItem)
+    and ``e.channels = [channel]``; multi-channel entities get
+    ``e.channels`` (sorted distinct list) and no scalar; entities with
+    no channelled mention get ``e.channels = []`` (unattributable).
+
+    Recomputed from MENTIONED on every run and overwritten, so the
+    write is idempotent and resumable — safe to re-run after an
+    interruption. ``dry_run`` (default) reports counts only and writes
+    nothing. Returns ``{"total", "single", "multi", "none",
+    "by_channel", "multi_by_size", "dry_run", "written"}`` where
+    ``written`` is the number of entities written (0 on a dry run).
+    """
+    with driver.session() as s:
+        records = s.run(_BACKFILL_READ).data()
+    rows = []
+    single = multi = none = 0
+    by_channel: dict[str, int] = {}
+    multi_by_size: dict[int, int] = {}
+    for rec in records:
+        channels = sorted({c for c in (rec.get("channels") or [])
+                           if c})
+        rows.append({"name": rec.get("name", ""), "type": rec.get("type", ""),
+                     "channels": channels})
+        if len(channels) == 1:
+            single += 1
+            by_channel[channels[0]] = by_channel.get(channels[0], 0) + 1
+        elif len(channels) > 1:
+            multi += 1
+            multi_by_size[len(channels)] = multi_by_size.get(len(channels), 0) + 1
+        else:
+            none += 1
+    written = 0
+    if not dry_run and batch_size > 0:
+        for i in range(0, len(rows), batch_size):
+            batch = rows[i:i + batch_size]
+            _run(driver, _BACKFILL_WRITE, rows=batch)
+            written += len(batch)
+    return {
+        "total": len(rows),
+        "single": single,
+        "multi": multi,
+        "none": none,
+        "by_channel": dict(sorted(by_channel.items(), key=lambda kv: -kv[1])),
+        "multi_by_size": dict(sorted(multi_by_size.items())),
+        "dry_run": dry_run,
+        "written": written,
     }
 
 
