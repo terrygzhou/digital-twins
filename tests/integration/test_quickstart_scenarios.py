@@ -389,11 +389,12 @@ class TestScenario3_IngestIdempotent:
         assert s2.points == 0
         assert _point_count(qdrant) == 3
 
-        # third run: cursors wiped, full re-read must still not duplicate
+        # third run: cursors wiped, full re-read must still not duplicate —
+        # chunk_hash dedup skips all chunks already in the collection.
         db.execute("DELETE FROM highwater")
         db.commit()
         s3 = run_pipeline(cfg, db, qdrant, _embedder)
-        assert s3.points == 3
+        assert s3.points == 0
         assert _point_count(qdrant) == 3
         db.close()
 

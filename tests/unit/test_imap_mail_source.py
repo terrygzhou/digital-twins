@@ -160,3 +160,69 @@ def test_yahoo_read_respects_max_unseen(monkeypatch):
 
     items = list(source.read(None))
     assert len(items) == 2  # capped at max_unseen=2
+
+
+def _read_with_fetch(monkeypatch, source, fetch_result, search_result=("OK", [b"1"])):
+    """Stub an IMAP whose fetch returns the given (header, body) tuples."""
+    class StubIMAP:
+        def select(self, mailbox, mode="R"):
+            return ("OK", [b"1"])
+
+        def search(self, charset, criteria):
+            return search_result
+
+        def fetch(self, mid, partspec):
+            return fetch_result
+
+        def close(self):
+            pass
+
+        def logout(self):
+            pass
+
+    monkeypatch.setattr(imap_mod, "_imap_connect", lambda *a, **kw: StubIMAP())
+    return list(source.read(None))
+
+
+_HEADER_PART = (b"1 (BODY[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)])",
+                b"From: sender@example.com\r\nSubject: Order test\r\n"
+                b"Date: Fri, 16 Jan 2025 10:00:00 +0000\r\n"
+                b"Message-ID: <order-1@example.com>\r\n")
+_BODY_PART = (b"1 (BODY[TEXT])",
+              b"Hello, this is the email body.\r\n")
+
+
+def test_read_assembles_header_then_text(monkeypatch):
+    """Yahoo order: HEADER literal first, TEXT second — both must land."""
+    monkeypatch.setenv("YMAIL_APP_PASSWORD", "test-cred")
+    source = build("yahoo", {"extra": {"imap_host": "imap.mail.yahoo.com"}})
+    items = _read_with_fetch(monkeypatch, source,
+                             ("OK", [_HEADER_PART, _BODY_PART]))
+    assert len(items) == 1
+    assert items[0].key == "<order-1@example.com>"
+    assert items[0].metadata["from"] == "sender@example.com"
+    assert items[0].metadata["subject"] == "Order test"
+    assert "Hello, this is the email body." in items[0].content
+
+
+def test_read_assembles_text_then_header(monkeypatch):
+    """Gmail order: TEXT literal first, HEADER second — same result."""
+    monkeypatch.setenv("GMAIL_APP_PASSWORD", "test-cred")
+    source = build("gmail", {"extra": {"imap_host": "imap.gmail.com"}})
+    items = _read_with_fetch(monkeypatch, source,
+                             ("OK", [_BODY_PART, _HEADER_PART]))
+    assert len(items) == 1
+    assert items[0].key == "<order-1@example.com>"
+    assert items[0].metadata["from"] == "sender@example.com"
+    assert items[0].metadata["subject"] == "Order test"
+    assert "Hello, this is the email body." in items[0].content
+
+
+def test_read_unseen_search_failure_yields_nothing(monkeypatch):
+    """A non-OK UNSEEN search is a failure, not silently 'no new mail'."""
+    monkeypatch.setenv("GMAIL_APP_PASSWORD", "test-cred")
+    source = build("gmail", {"extra": {"imap_host": "imap.gmail.com"}})
+    items = _read_with_fetch(monkeypatch, source,
+                             ("OK", [_HEADER_PART, _BODY_PART]),
+                             search_result=("NO", [b"try again"]))
+    assert items == []

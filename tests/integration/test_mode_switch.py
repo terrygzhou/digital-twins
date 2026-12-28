@@ -296,7 +296,10 @@ def test_mode_switch_parity_point_count_and_point_id(
 
     db_b = connect(tmp_path / "state_b")
     migrate(db_b)
-    s_b, pts_b, rows_b = _ingest(cfg_b, db_b, qdrant, _embedder)
+    # Fresh collection for mode B: chunk_hash dedup would otherwise skip
+    # the already-ingested content and parity would compare 1 vs 0.
+    s_b, pts_b, rows_b = _ingest(cfg_b, db_b, QdrantClient(":memory:"),
+                                 _embedder)
 
     # --- FR-009: identical point count -----------------------------------
     assert s_a.points == s_b.points, (

@@ -252,12 +252,13 @@ def test_same_content_ingested_by_two_users_yields_one_point(
                       scheduled_by="alice", owner="alice")
     assert sa.counts == {"fs": 3} and sa.points == 3
 
-    # bob ingests his 2 files (b1 + the SAME shared.txt) (2 points).
-    # The shared point is the SAME deterministic ID alice already wrote.
+    # bob ingests his 2 files (b1 + the SAME shared.txt) — counts 2, but
+    # only 1 new point: the shared chunk is deduped (chunk_hash) against
+    # alice's write, and its deterministic ID is the same.
     sb = run_pipeline(cfg_bob, db_bob, qdrant, _embedder,
                       source_names=["fs"], trigger="manual",
                       scheduled_by="bob", owner="bob")
-    assert sb.counts == {"fs": 2} and sb.points == 2
+    assert sb.counts == {"fs": 2} and sb.points == 1
 
     # 3 (alice) + 2 (bob) items, but the shared one is ONE point: 4 total.
     assert _point_count(qdrant) == 4, (

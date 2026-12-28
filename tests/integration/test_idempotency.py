@@ -63,11 +63,13 @@ def test_reingest_same_content_one_point(qdrant, tmp_path, fs_dir):
     assert s2.points == 0
     assert _point_count(qdrant) == 3
 
-    # third run: cursors wiped, full re-read must still not duplicate
+    # third run: cursors wiped, full re-read must still not duplicate —
+    # chunk_hash dedup now skips every chunk already in the collection,
+    # so 0 new points are written (previously it re-upserted the same IDs).
     db.execute("DELETE FROM highwater")
     db.commit()
     s3 = run_pipeline(cfg, db, qdrant, _embedder)
-    assert s3.points == 3
+    assert s3.points == 0
     assert _point_count(qdrant) == 3
 
     # high-water marks advanced and persisted

@@ -237,10 +237,10 @@ def test_run_pipeline_owner_kwarg_does_not_enter_point_id(
                       source_names=["fs"],
                       trigger="manual", scheduled_by="bob",
                       owner="bob")
-    # The second run upserts the SAME point ID (content-derived) — it adds
-    # no new point.
-    assert s2.points == 1, (
-        f"expected 1 upserted point for bob, got {s2.points}")
+    # The second run re-reads the same content, but chunk_hash dedup
+    # skips it (already in the collection) — it adds no new point.
+    assert s2.points == 0, (
+        f"expected 0 new points for bob (deduped), got {s2.points}")
     assert _point_count(qdrant) == 1, (
         f"expected 1 point total, got {_point_count(qdrant)} — "
         f"the owner tag leaked into the point ID")

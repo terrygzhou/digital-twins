@@ -10,6 +10,7 @@ import email
 import email.header
 import email.policy
 import os
+import sys
 
 from .base import Capability, IngestItem, Source
 
@@ -63,21 +64,44 @@ class ImapMailSource(Source):
         try:
             conn.select("INBOX")
             status, data = conn.search(None, "UNSEEN")
-            if status != "OK" or not data or not data[0]:
+            if status != "OK":
+                # Never swallow IMAP failures silently: a transient NO/BAD here
+                # looked identical to "no new mail" (yahoo: 0 items, run ok).
+                print(f"[imap_mail:{self.name}] UNSEEN search failed: "
+                      f"status={status!r}", file=sys.stderr)
                 return
+            if not data or not data[0]:
+                return  # genuinely zero unread — not an error
             mids = data[0].split()[: self.max_unseen]
+            fetch_fails = 0
+            body_skips = 0
             for mid in mids:
                 status, msg_data = conn.fetch(
                     mid,
                     "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)] BODY.PEEK[TEXT])",
                 )
                 if status != "OK" or not msg_data:
+                    fetch_fails += 1
                     continue
-                raw = b""
+                # Providers return fetch literals in DIFFERENT orders
+                # (yahoo: HEADER then TEXT; gmail: TEXT then HEADER). Grabbing
+                # the first literal loses the body (yahoo -> silent 0 items)
+                # or the headers (gmail -> empty FROM/SUBJECT, no Message-ID).
+                # Assemble the RFC822 message by matching markers instead.
+                header_part = b""
+                body_part = b""
                 for item in msg_data:
-                    if isinstance(item, tuple) and len(item) >= 2 and isinstance(item[1], bytes):
-                        raw = item[1]
-                        break
+                    if not (isinstance(item, tuple) and len(item) >= 2
+                            and isinstance(item[1], bytes)):
+                        continue
+                    marker = item[0].upper() if isinstance(item[0], bytes) else b""
+                    if b"HEADER" in marker:
+                        header_part += item[1]
+                    else:
+                        body_part += item[1]
+                if header_part and not header_part.endswith((b"\n\n", b"\r\n\r\n")):
+                    header_part += b"\r\n\r\n"
+                raw = header_part + body_part
                 if not raw:
                     continue
                 msg = email.message_from_bytes(raw, policy=email.policy.default)
@@ -86,6 +110,7 @@ class ImapMailSource(Source):
                 from_addr = _decode_header(msg.get("From"))
                 body = _extract_body(msg)
                 if not body.strip():
+                    body_skips += 1
                     continue
                 content = f"FROM: {from_addr}\nSUBJECT: {subject}\n\n{body}"
                 ts = _parse_date(msg.get("Date"))
@@ -99,6 +124,10 @@ class ImapMailSource(Source):
                         "imap_mid": mid.decode() if isinstance(mid, bytes) else str(mid),
                     },
                 )
+            if fetch_fails or body_skips:
+                print(f"[imap_mail:{self.name}] {len(mids) - fetch_fails - body_skips}"
+                      f"/{len(mids)} items yielded (fetch_fails={fetch_fails}, "
+                      f"empty_body_skips={body_skips})", file=sys.stderr)
         finally:
             conn.logout()
 

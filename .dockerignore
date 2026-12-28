@@ -22,3 +22,11 @@ dist
 .env*
 .env.example
 docker-compose.yml
+# local infra data (bind-mounted Qdrant/Neo4j) + backup dirs
+docker/storage/
+docker/neo4j-data/
+docker/neo4j-data.bak-*/
+docker/snapshots/
+docker/.env
+__pycache__/
+*.pyc
