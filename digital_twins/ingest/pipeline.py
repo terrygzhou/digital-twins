@@ -11,6 +11,7 @@ them. High-water marks additionally skip unchanged items.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -136,6 +137,48 @@ def assert_dimension(client, dim: int, coll: str = QDRANT_COLLECTION) -> None:
         raise DimensionMismatchError(coll, actual, dim)
 
 
+def _chunk_hash(text: str) -> str:
+    """Whitespace-normalized SHA-256 of one chunk's text.
+
+    Cross-item dedup key: the same chunk text ingested under a different
+    item_key still hashes identically, unlike the S4 point ID.
+    """
+    return hashlib.sha256(" ".join(text.split()).encode("utf-8")).hexdigest()
+
+
+def _existing_chunk_hashes(client, coll: str, hashes) -> set:
+    """Return the subset of `hashes` already present in `coll`.
+
+    Fail-open: any Qdrant error returns an empty set so ingest proceeds
+    without dedup rather than blocking. Requires a keyword payload index
+    on `chunk_hash` (created in run_pipeline); without one the scroll
+    falls back to a full scan and may be slow on large collections.
+    """
+    wanted = [h for h in dict.fromkeys(hashes) if h]
+    if not wanted:
+        return set()
+    found: set = set()
+    try:
+        filt = qm.Filter(must=[qm.FieldCondition(
+            key="chunk_hash", match=qm.MatchAny(any=wanted))])
+        offset = None
+        while True:
+            pts, offset = client.scroll(
+                coll, scroll_filter=filt, limit=256,
+                with_payload=["chunk_hash"], offset=offset)
+            for p in pts:
+                h = (p.payload or {}).get("chunk_hash")
+                if h:
+                    found.add(h)
+            if offset is None:
+                break
+    except Exception:
+        logger.warning("chunk dedup lookup failed; ingesting without dedup",
+                       exc_info=True)
+        return set()
+    return found
+
+
 def run_pipeline(
     cfg: dict,
     db,
@@ -232,6 +275,12 @@ def run_pipeline(
             coll = qdrant_collection(cfg)
             assert_dimension(client, expected_dim, coll)
             _ensure_collection(client, expected_dim, coll)
+            try:
+                client.create_payload_index(
+                    coll, field_name="chunk_hash",
+                    field_schema=qm.PayloadSchemaType.KEYWORD)
+            except Exception:
+                pass  # index already exists (or client is a test fake)
 
         total_points = 0
         for name, source in built:
@@ -316,6 +365,42 @@ def run_pipeline(
             _run_image_extraction(cfg, items, run_id, name)
 
             for sub_idx, sub in enumerate(sub_batches):
+                # Ingest dedup: drop chunks whose normalized content
+                # already exists in the collection (any item_key), and
+                # duplicates within this batch. Empty-text image points
+                # are exempt (hash "" never matches). Graph/highwater
+                # still advance for their items below.
+                seen_hashes: set = set()
+                deduped_sub = []
+                for chunk in sub:
+                    h = _chunk_hash(chunk[3]) if chunk[3] else ""
+                    if h and h in seen_hashes:
+                        continue
+                    seen_hashes.add(h)
+                    deduped_sub.append(chunk)
+                existing = _existing_chunk_hashes(
+                    client, coll, [_chunk_hash(c[3]) for c in deduped_sub if c[3]])
+                if existing:
+                    deduped_sub = [c for c in deduped_sub
+                                   if not c[3] or _chunk_hash(c[3]) not in existing]
+                    logger.info(
+                        "sub-batch %d: skipped %d duplicate chunk(s) "
+                        "(source=%s)", sub_idx + 1,
+                        len(sub) - len(deduped_sub), name)
+                # Items whose chunks were all deduped still advance their
+                # highwater below (their content is already in the
+                # collection), otherwise they'd be re-read every run.
+                _kept_ids = {id(c) for c in deduped_sub}
+                _dropped_by_key = {}
+                for _c in sub_batches[sub_idx]:
+                    if id(_c) not in _kept_ids:
+                        _dropped_by_key.setdefault(_c[2].key, _c[2])
+                dropped_items = list(_dropped_by_key.values())
+                sub = deduped_sub
+                if not sub:
+                    for item in dropped_items:
+                        upsert_highwater(db, name, item.key, item.ts)
+                    continue
                 sub_points = []
                 sub_items: list = []          # de-duplicated item objects
                 sub_item_seen: set = set()    # item keys in this sub-batch
@@ -334,6 +419,7 @@ def run_pipeline(
                         "text": text,
                         "item_id": item.key,
                         "content_hash": item_hash[item.key],
+                        "chunk_hash": _chunk_hash(text) if text else "",
                         "full_content": text,
                         "content_snippet": text[:200],
                         "captured_at": item.ts,
@@ -372,6 +458,8 @@ def run_pipeline(
                             "skipping graph writes")
                 # Per-sub-batch highwater checkpoint (feature 019-A)
                 for item in sub_items:
+                    upsert_highwater(db, name, item.key, item.ts)
+                for item in dropped_items:
                     upsert_highwater(db, name, item.key, item.ts)
                 # Progress log
                 logger.info(

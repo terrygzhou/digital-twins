@@ -67,7 +67,9 @@ def test_s4_payload_contract(tmp_path):
     fs_dir = tmp_path / "fs"
     fs_dir.mkdir()
     short = "a short item"
-    long_text = "x" * 500
+    # Varied text: "x" * 500 would chunk into 3 identical chunks, which
+    # chunk_hash dedup (correctly) collapses to one.
+    long_text = ("alpha bravo charlie delta echo foxtrot " * 12)[:500]
     (fs_dir / "short.txt").write_text(short, encoding="utf-8")
     (fs_dir / "long.txt").write_text(long_text, encoding="utf-8")
 

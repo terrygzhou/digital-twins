@@ -8,6 +8,7 @@ import importlib
 BUILTIN_MODULES = {
     "fs": "digital_twins.sources.fs",
     "hermes": "digital_twins.sources.hermes",
+    "hermesprofiles": "digital_twins.sources.hermes_profiles",
     "pi": "digital_twins.sources.pi",
     "dsh": "digital_twins.sources.dsh",
     "paperclip": "digital_twins.sources.paperclip",
