@@ -31,7 +31,7 @@ collection / database* is touched. 029 is an identity layer over the
 shipped store layer, not a new tenancy model.
 
 **Scope at a glance.** 5 user stories (2 Must, 3 Should), 8 functional
-requirements (6 Must, 2 Should), 16 acceptance criteria. Technology-
+requirements (6 Must, 2 Should), 15 acceptance criteria. Technology-
 agnostic: requirements name the identity provider (Keycloak) and the
 two stores (Qdrant, Neo4j) because the reporter named them; signing
 algorithms, key caching and transport mechanics are Phase B.
@@ -202,7 +202,7 @@ sign in and ingest into `acme`'s stores with no code change.
 **Priority:** Should
 
 **Independent test:** Run provisioning twice for `acme`; exactly one
-realm, one client and the three roles exist, and a first sign-in
+realm, two per-surface clients and the three roles exist, and a first sign-in
 creates the local profile and ingests into `acme`'s stores.
 
 **Functional requirements:** FR-1 (US-5), FR-8 (US-5)
@@ -254,7 +254,8 @@ All requirements are verifiable against §4. MoSCoW: **M**ust /
   "Eywalink"). A caller's tenant is derived from the credential's
   issuer, never from a tenant value the client supplies, and looked
   up in the tenant registry. Unknown issuer → rejected (401-style);
-  suspended or deleted tenant → forbidden (403-style). *(US-1, US-2,
+  deleted tenant → rejected (401-style, treated as unknown);
+  suspended tenant → forbidden (403-style). *(US-1, US-2,
   US-3, US-5)*
 - **FR-2 (credential validation) — Must.** Identity-provider
   credentials are validated against the issuing realm's published
@@ -299,8 +300,9 @@ All requirements are verifiable against §4. MoSCoW: **M**ust /
 - **FR-8 (tenant provisioning) — Should.** Provisioning a tenant
   (extending the shipped 025 provision command) creates the tenant
   record, per-tenant stores, and — when enabled and configured — a
-  matching Keycloak realm with the `digital-twins` client and the
-  three `dt-*` roles. Re-running is idempotent; a failed realm step
+  matching Keycloak realm with two per-surface clients
+  (`digital-twins-web` and `digital-twins-mcp`, distinct audiences)
+  and the three `dt-*` roles. Re-running is idempotent; a failed realm step
   leaves the tenant active and is reported retryable. *(US-5)*
 
 ## 4. Acceptance criteria
@@ -362,8 +364,8 @@ review). AC-x.y verifies FR-x.
 
 **FR-8**
 - **AC-8.1** — Provisioning `acme` twice yields one tenant record,
-  one realm, one client and three roles; a first sign-in then
-  ingests into `acme`'s stores. *(demo)*
+  one realm, two per-surface clients and three roles; a first
+  sign-in then ingests into `acme`'s stores. *(demo)*
 - **AC-8.2** — If the realm step fails, the tenant record stays
   active and the command reports the realm step retryable. *(test)*
 
@@ -393,7 +395,8 @@ existing NFR-1..17 in `requirement.md`.
 **Accessibility**
 - **SRS-NFR-6** — The Keycloak sign-in entry point is operable by
   keyboard and announced correctly by assistive technology, at the
-  same standard as the existing local sign-in form. *(inspection)*
+  same standard as the existing local sign-in form.
+  *(inspection + browser e2e, Phase B)*
 
 **Reliability**
 - **SRS-NFR-7** — Identity-provider unavailability degrades to
@@ -401,7 +404,7 @@ existing NFR-1..17 in `requirement.md`.
   beyond the profile link and role sync (FR-5). *(test — AC-7.1)*
 - **SRS-NFR-8** — All state changes are additive (new profile
   fields / migration); existing accounts, tokens and schedules
-  survive enablement unchanged. *(test)*
+  survive enablement unchanged. *(test — Phase B TC-US4-06)*
 
 **Compliance**
 - **SRS-NFR-9** — Every action remains attributable to a local
@@ -433,10 +436,10 @@ prior draft):
   passes and no identity-provider contact occurs.
 - **SC-4** — The full test suite passes, including the standing
   portability and knob-documentation guards, with new coverage for
-  FR-1..FR-5.
+  FR-1..FR-8.
 - **SC-5** — Provisioning a new tenant twice creates exactly one
-  realm, one client and three roles; first sign-in creates the
-  profile and ingests into that tenant's stores.
+  realm, two per-surface clients and three roles; first sign-in
+  creates the profile and ingests into that tenant's stores.
 
 ## 7. Data / entities (conceptual only — no schema)
 

@@ -12,8 +12,8 @@ live use: `personal-kb` (display name "Eywalink") and `keyva`.
 ## What changes
 1. **One Keycloak realm per tenant slug** (FR-1). The caller's tenant
    is derived from the credential's issuer (`iss`), never from a
-   client-supplied tenant value. Unknown issuer → 401; suspended or
-   deleted tenant → 403.
+   client-supplied tenant value. Unknown issuer → 401; deleted
+   tenant → 401 (treated as unknown); suspended tenant → 403.
 2. **Credential validation (FR-2, FR-3, FR-4).** Identity-provider
    credentials are validated against the issuing realm's published
    signing keys (expiry, issued-at, not-before, audience, issuer),
@@ -29,8 +29,9 @@ live use: `personal-kb` (display name "Eywalink") and `keyva`.
    config layer, defaulting to disabled; health reports the identity
    provider as unconfigured / reachable / unreachable.
 5. **Provisioning (FR-8).** The shipped tenant provision command
-   also creates the realm, client and three `dt-*` roles,
-   idempotently.
+   also creates the realm, two per-surface clients
+   (`digital-twins-web` / `digital-twins-mcp`) and three `dt-*`
+   roles, idempotently.
 
 This change is the OpenSpec source for the Phase A SRS
 (`docs/sdlc/EYWA-425-srs.md`, US-1–US-5, FR-1–FR-8, AC-1.1–AC-8.2).

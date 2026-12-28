@@ -44,11 +44,33 @@ Advisory reviews addressed (full text on the issue thread):
 QA — traceability/count drift, missing-clause ACs, iat/nbf +
 leeway pin, token/JWKS fixture; Chief Engineer — PyJWT declaration,
 `create_account` tenant gap, web `state`/`nonce` storage, 15-vs-16
-count; Legal — PII ownership/residency/retention flags (HLD §3.4);
+count; Legal — PII ownership/residency/retention flags (§2.5);
 Safety — RS256 pin, exact issuer match, separate clients,
 PKCE/state/nonce, session-TTL role latency, JWKS cache, email
 collision, `enabled` check, `LastAdminError` vs Keycloak,
 provisioning client, realm display name.
+
+**Design-review revision (CE consolidation, 2026-12-28).** This
+revision settles the six BLOCKING findings and folds in the
+non-blocking ones, without changing any US/FR/AC ID or technology
+choice: (1) PKCE verifier stored **plaintext**, not hashed (§3.3,
+§3.9, TC-US1-11); (2) browser-level verification — one Playwright
+smoke against a stubbed Keycloak (T4.3, TC-US1-12) including
+keyboard/labelling/focus (SRS-NFR-6); (3) callback return pinned:
+302 into the app with the session in the URL fragment, errors back
+to the sign-in form's `role="alert"` region (§3.10, TC-US1-12);
+(4) entry point pinned: real `<a href="/api/auth/keycloak">` below
+the local form, JS-inserted only when a status endpoint says
+enabled, genuinely absent from the DOM when disabled (§3.10);
+(5) deleted tenant → 401, suspended → 403, aligned across SRS,
+proposal, delta spec, `resolve_tenant` and TC-US1-04; (6) MCP
+`enabled`/`email` pinned: `email` is a required claim on the MCP
+path and `enabled` is gated on the first-call mirror via userinfo
+(≤8h latency, §3.5, TC-US2-07). Non-blocking: TC-US3-01 pinned to
+`test_keycloak_web.py`; TC-US4-06 names the SRS-NFR-8 migration
+preservation check; retention rule stated (§2.5); licence note for
+`PyJWT[crypto]`/Keycloak (§2.4); health `master`-realm probe noted
+(§3.7).
 
 ## Goals / Non-Goals
 
@@ -66,18 +88,20 @@ refresh their own tokens); SAML/cross-tenant groups.
 
 | US | FR / AC | HLD | LLD | Task | TC |
 |---|---|---|---|---|---|
-| US-1 | FR-1, FR-2, FR-3, FR-5 / AC-1.1, AC-1.2, AC-2.1, AC-3.1, AC-3.2, AC-5.1 | §2.1, §2.3 | §3.2, §3.3, §3.4 | T2.1–T2.3, T4.1–T4.3 | TC-US1-01…-10 |
+| US-1 | FR-1, FR-2, FR-3, FR-5 / AC-1.1, AC-1.2, AC-2.1, AC-3.1, AC-3.2, AC-5.1 | §2.1, §2.3 | §3.2, §3.3, §3.4, §3.10 | T2.1–T2.4, T4.1–T4.3 | TC-US1-01…-12 |
 | US-2 | FR-1, FR-2, FR-4, FR-5 / AC-1.1, AC-2.1, AC-2.2, AC-4.1, AC-4.2, AC-5.1 | §2.1, §2.3 | §3.2, §3.3, §3.5 | T2.1–T2.3, T3.1 | TC-US2-01…-08 |
-| US-3 | FR-1, FR-5 / AC-1.1, AC-5.2 | §2.2 | §3.4 | T2.3 | TC-US3-01…-04 |
-| US-4 | FR-4, FR-6, FR-7 / AC-4.2, AC-6.1, AC-6.2, AC-7.1 | §2.4 | §3.6, §3.7 | T1.1, T5.1 | TC-US4-01…-05 |
+| US-3 | FR-1, FR-5 / AC-1.1, AC-5.2 | §2.2 | §3.4 | T2.3, T4.1 | TC-US3-01…-04 |
+| US-4 | FR-4, FR-6, FR-7 / AC-4.2, AC-6.1, AC-6.2, AC-7.1 | §2.4 | §3.6, §3.7 | T1.1, T1.2, T5.1 | TC-US4-01…-06 |
 | US-5 | FR-1, FR-8 / AC-8.1, AC-8.2 | §2.3 | §3.8 | T5.2, T5.3 | TC-US5-01…-03 |
 
 Every US → ≥1 FR → ≥1 AC → ≥1 TC; every TC cites a US and an AC
 (`test-cases.md` is the gate). SRS-NFR-1…-12 map as: NFR-1/2 →
 §3.2 cache + T3.1 order; NFR-3 → §3.2 fail-closed; NFR-4 → §3.6;
-NFR-5 → T4.3 local form retained; NFR-6 → T4.3 entry point;
-NFR-7/8 → v8 additive migration; NFR-9/10 → §3.4 mirror;
-NFR-11 → T4.2 error message; NFR-12 → T5.1/T5.3 remediations.
+NFR-5 → T4.2 local form retained; NFR-6 → §3.10 entry point +
+T4.3 Playwright smoke (TC-US1-12); NFR-7 → §3.5/§3.7 degraded
+modes; NFR-8 → v8 additive migration + TC-US4-06; NFR-9/10 →
+§3.4 mirror; NFR-11 → T4.2 error message; NFR-12 → T5.1/T5.3
+remediations.
 SC-1…-5 → TC-US1-01/US2-01 (SC-1), TC-US1-03…-05 + TC-US2-04
 (SC-2), TC-US4-01 (SC-3), T6.1 (SC-4), TC-US5-01 (SC-5).
 
@@ -137,11 +161,15 @@ modules change only at their seams (see §3).
    the same 3-tuple `(True, tenant_id, email)`; role sync happens
    on the way (see §3.4).
 2. **Web (FR-3):** sign-in page offers "Sign in with Keycloak"
-   (when enabled) beside the local form. Code flow with PKCE
+   (when enabled, §3.10) beside the local form. Code flow with PKCE
    `S256` + `state` + `nonce`; pending flow stored server-side
    (§3.3). Callback exchanges the code, validates the id_token,
    checks `enabled`, mirrors the profile, mints a local session
-   via `create_session` — no cookie is introduced.
+   via `create_session` — no cookie is introduced. The browser
+   callback 302s into the app with the session token in the URL
+   fragment (page JS stores it as local sign-in does); errors
+   302 back to the sign-in form, message in the `role="alert"`
+   region (§3.10).
 3. **Provisioning (FR-8):** `tenant create` runs the shipped
    tenant/store steps, then (if enabled) the Keycloak step;
    a failed realm step leaves the tenant active and reported
@@ -151,11 +179,11 @@ modules change only at their seams (see §3).
 
 | Choice | Rationale / alternative rejected |
 |---|---|
-| `PyJWT[crypto]>=2.10` as a **core** dependency | CE flagged it undeclared. Core, not an extra: both surfaces need it, and an extra would need a "not installed" fallback on every path. Lazy import inside the keycloak package keeps disabled installs untouched. Hand-rolled base64/JWT parsing rejected (Safety: correctness). |
+| `PyJWT[crypto]>=2.10` as a **core** dependency | CE flagged it undeclared. Core, not an extra: both surfaces need it, and an extra would need a "not installed" fallback on every path. Lazy import inside the keycloak package keeps disabled installs untouched. Hand-rolled base64/JWT parsing rejected (Safety: correctness). Licences: PyJWT is MIT; Keycloak is Apache-2.0 — both permissive, no commercial impact. |
 | `requests` (already a dependency) for JWKS/Admin/userinfo | No new HTTP library; matches provisioning precedent. `urllib` rejected — error handling/JSON less uniform. |
 | RS256 only (pinned), `kid` required, leeway 60s | Safety flag 1; HS256 rejected (alg-confusion tenant leak). ES256 deferred (Type 2, two-way door). |
 | In-process JWKS cache, TTL 300s, one refetch on unknown `kid` | SRS-NFR-1 (no steady-state round trip) + rotation safety. No Redis/shared cache — single process, and `mcp`/`web` are the only consumers. |
-| Pending-flow SQLite table (v8) for `state`/`nonce`/verifier | CE flagged: no cookie store exists. Server-side, single-use, 10-min TTL beats a new cookie with `HttpOnly`/`SameSite` plumbing. |
+| Pending-flow SQLite table (v8) for `state`/`nonce`/verifier | CE flagged: no cookie store exists. Server-side, single-use, 10-min TTL beats a new cookie with `HttpOnly`/`SameSite` plumbing. Verifier stored **plaintext** (a hash cannot be sent to the token endpoint), row deleted before the exchange; only `state` is hashed. |
 | v8 `accounts` rebuild to `UNIQUE(tenant_id, email)` + `UNIQUE(external_realm, external_subject)` | Safety flag 7: global `email UNIQUE` cannot hold two realms sharing an email. Rebuild mirrors v6's in-place swaps; `legacy_alter_table` keeps FKs intact. |
 | Two Keycloak clients: `digital-twins-web` / `digital-twins-mcp`, distinct audiences | Safety flag 3: one client, two audiences lets an MCP token open the web flow. SRS "the `digital-twins` client" → one per surface. |
 | Issuer registry constructed as `f"{base_url}/realms/{slug}"` for tenant rows, **exact string match** | Safety flag 2: no segment parsing, no extra config to drift. Unknown `iss` → 401. |
@@ -187,8 +215,15 @@ reversible without a store move; Terry's "approve" adopts them.
 - **Legal (advisions, no gate):** tenant is the Privacy Act
   "organisation" for its own PII (Legal flag 1 — HLD decision,
   recorded here); no PII leaves the box via embedding/LLM
-  endpoints (APP 8); retention on suspension/deletion follows
-  the existing tenant lifecycle, no new rule invented.
+  endpoints (APP 8) — an operator assumption, not a design
+  guarantee: a host pointing an embedding/LLM endpoint off-box
+  needs its own APP 8 overseas-disclosure check. Retention rule
+  (APP 11.2, stated explicitly): suspension keeps the tenant's
+  stores and PII untouched (access only is forbidden); deletion
+  keeps the stores until the existing tenant lifecycle removes
+  them and leaves the Keycloak realm orphaned until `tenant
+  create` re-run / manual realm cleanup — no new rule invented,
+  no PII is rewritten by this change.
 
 ### 2.6 Risks / trade-offs
 
@@ -236,7 +271,11 @@ def verify_token(cfg, db, token: str, *, audience: str,
     (TTL keycloak.jwks_cache_ttl_s, default 300); unknown kid ->
     one refetch, then fail. Returns VerifiedIdentity(realm_slug,
     subject, email, roles, enabled). Never raises Keycloak down
-    as success: no cached key and fetch fails -> InvalidToken."""
+    as success: no cached key and fetch fails -> InvalidToken.
+    `email` is a required claim on both surfaces (the mirror needs
+    it; a missing email -> InvalidToken). `enabled` is carried
+    through, not gated here: web gates it on userinfo (§3.3),
+    MCP gates it on the first-call mirror (§3.5)."""
 
 def fetch_jwks(base_url: str, realm_slug: str) -> dict: ...
 ```
@@ -261,14 +300,16 @@ def resolve_tenant(db, slug: str) -> int:
 
 def start_flow(cfg, db, *, redirect_uri: str) -> str:
     """Build authorization URL: response_type=code, scope=openid
-    profile email, PKCE S256 (verifier stored), state+nonce
-    random 32 bytes. Insert oidc_pending(state_hash, verifier_hash,
-    nonce, redirect_uri, created_at, expires_at=now+10min).
-    Return URL; web handler 302s to it."""
+    profile email, PKCE S256, state+nonce random 32 bytes. Insert
+    oidc_pending(state_hash, verifier, nonce, redirect_uri,
+    created_at, expires_at=now+10min) — verifier **plaintext**
+    (it must be sent back verbatim to the token endpoint), state
+    hashed only. Return URL; web handler 302s to it."""
 
 def complete_flow(cfg, db, *, state: str, code: str, error: str | None) -> str:
-    """Validate state (single-use delete), exchange code at token
-    endpoint with verifier, validate id_token (audience=web),
+    """Validate state (single-use delete, row deleted *before* the
+    exchange), exchange code at token endpoint with the stored
+    plaintext verifier, validate id_token (audience=web),
     fetch userinfo, require enabled + email_verified, mirror
     (mirror.py), create_session(db, email) -> session token.
     Error -> KeycloakError with user-facing message; no session."""
@@ -276,10 +317,11 @@ def complete_flow(cfg, db, *, state: str, code: str, error: str | None) -> str:
 
 Pending-flow state machine: `created → consumed (callback OK)`
 or `created → expired (10 min) → purged on next start`. State
-hash stored (never plaintext); verifier stored hashed too —
-callback compares, then deletes the row before exchanging.
-`error` from Keycloak (e.g. `access_denied`) → friendly message,
-no session, local form still offered.
+hash stored (never plaintext); verifier stored plaintext but
+server-side only, single-use, and deleted before the exchange —
+never rendered to the browser. `error` from Keycloak (e.g.
+`access_denied`) → friendly message, no session, local form
+still offered.
 
 ### 3.4 Identity mirror (`mirror.py`) + `accounts` changes — FR-5
 
@@ -315,6 +357,19 @@ return immediately — `(False, None, None)` for unknown/expired,
 existing 403-reason shape). If disabled: skip entirely, zero
 HTTP. The 3-tuple contract and `resolve_caller_stores` are
 unchanged — dispatch needs no edit.
+
+**`enabled` / `email` on the MCP path (pinned).** `email` is a
+required claim in `verify_token` (§3.2), so the mirror always
+has one. `enabled` is gated on the *first-call mirror only*: a
+first MCP call for a new `(realm, sub)` fetches userinfo and
+requires `enabled` (and `email_verified`) before creating the
+profile; a repeat call uses the token's claims and role-syncs
+without a userinfo fetch. Consequence, stated not hidden: a user
+disabled in Keycloak keeps working via MCP until their next
+first-call / web sign-in — same ≤8h session-latency class as
+role sync (§2.6). A disabled first call returns
+`(False, None, None)` and creates no profile (TC-US2-07 covers
+the enabled case; TC-US1-10 the web case).
 
 ### 3.6 Config knobs (`config/schema.py`, `config/knobs.py`) — FR-6
 
@@ -352,6 +407,9 @@ def check_keycloak(cfg, db=None) -> HealthResult:
 
 Added to `run_health_checks` (appended last). `preflight`
 unchanged: `ok=True` always, so KC never gates the pipeline.
+Probe scope: the `master` realm only — a missing tenant realm
+still reports `reachable`. Accepted for Phase B; a per-realm
+probe is the Phase C upgrade.
 
 ### 3.8 Provisioning (`provision.py`, `cli.py`) — FR-8
 
@@ -392,9 +450,10 @@ transaction), idempotent via a `sqlite_master` sql check:
    distinct — local rows unaffected). Rename, drop old,
    `PRAGMA legacy_alter_table=OFF`, `PRAGMA foreign_key_check`.
 2. `CREATE TABLE IF NOT EXISTS oidc_pending (state_hash TEXT
-   PRIMARY KEY, verifier_hash TEXT NOT NULL, nonce TEXT NOT NULL,
+   PRIMARY KEY, verifier TEXT NOT NULL, nonce TEXT NOT NULL,
    redirect_uri TEXT NOT NULL, created_at TEXT NOT NULL,
-   expires_at TEXT NOT NULL)` (TTL enforced in code, §3.3).
+   expires_at TEXT NOT NULL)` (TTL enforced in code, §3.3;
+   `verifier` plaintext — §3.3 — `state` hashed only).
 
 No existing data rewritten beyond the copy; `password_hash`
 already nullable. `SCHEMA_VERSION` 7 → 8, `MIGRATIONS` gains
@@ -402,17 +461,39 @@ already nullable. `SCHEMA_VERSION` 7 → 8, `MIGRATIONS` gains
 
 ### 3.10 Web surface (`web/app.py`) — FR-3
 
+- `GET /api/auth/keycloak/status` (auth-exempt): JSON
+  `{enabled: bool}` — the sign-in page's only way to know whether
+  to insert the entry point (the page is served static, §3.10
+  entry-point pin below).
 - `GET /api/auth/keycloak` (auth-exempt): if disabled → 404
   `keycloak_disabled`; else `start_flow` → 302 to Keycloak.
-- `GET /api/auth/keycloak/callback` (auth-exempt): `complete_flow`
-  → on success return `{session_token, expires_at}` (same shape
-  as `_handle_signin`); errors → JSON `{error: ...}` (409/403/401
-  as mapped). `POST /api/auth/signin` untouched (break-glass);
-  password-less profile → `sign in with Keycloak` message
-  (SRS-NFR-11) when `password_hash IS NULL`.
-- Sign-in page: "Sign in with Keycloak" link rendered only when
-  enabled; keyboard-operable, labelled (SRS-NFR-6). REST handlers
-  unchanged — they already resolve `accounts.tenant_id`.
+- `GET /api/auth/keycloak/callback` (auth-exempt, browser
+  navigation): `complete_flow` → on success **302 to `/` with
+  the session token in the URL fragment**
+  (`/#session_token=<token>&expires_at=<ts>` — fragments are
+  not sent to the server; the existing page JS reads the
+  fragment, stores it in `localStorage` exactly as local
+  sign-in does, strips the fragment, then bootstraps). On
+  error **302 to `/#kc_error=<url-encoded message>`** and the
+  page shows the message in the existing `#signin-error`
+  `role="alert"` region. Never raw JSON in the browser — the
+  JSON `{session_token, expires_at}` shape is the local-signin
+  API contract, not a navigation landing. `POST
+  /api/auth/signin` untouched (break-glass); password-less
+  profile → `sign in with Keycloak` message (SRS-NFR-11) when
+  `password_hash IS NULL`.
+- **Entry point (pinned).** A real
+  `<a href="/api/auth/keycloak">` with the exact text "Sign in
+  with Keycloak", rendered by page JS *directly below the local
+  sign-in form* as a secondary action (existing ghost-button
+  styling, visible focus). JS inserts it only when
+  `/api/auth/keycloak/status` says enabled; when disabled the
+  element is never inserted — genuinely absent from the DOM,
+  not hidden/disabled — so tab order never includes it.
+  Keyboard-operable and labelled (SRS-NFR-6); verified in the
+  browser by T4.3 / TC-US1-12, not only by handler tests.
+  REST handlers unchanged — they already resolve
+  `accounts.tenant_id`.
 
 ### 3.11 Failure handling & deferred items
 
@@ -438,6 +519,12 @@ already nullable. `SCHEMA_VERSION` 7 → 8, `MIGRATIONS` gains
   (in-memory migrated DB at v8); web flow with stubbed token/
   userinfo endpoints; provisioning against a stubbed Admin API
   (GET 200/404, POST 201/409).
+- **Browser e2e (CI, stubbed Keycloak):** Playwright smoke
+  (T4.3, TC-US1-12) against a local fake-Keycloak HTTP stub
+  (authorize → callback with code): entry point visible /
+  absent from DOM, keyboard reachability + labelling +
+  visible focus, click → redirect → session established and
+  tenant-scoped, error landing in the `role="alert"` region.
 - **Live demo (not CI):** real Keycloak — web sign-in
   (AC-3.1), provisioning `acme` twice (AC-8.1), two-tenant
   isolation (SC-1). Evidence recorded in the verify comment.
@@ -481,23 +568,25 @@ TC IDs (full checklist with verification commands in `tasks.md`):
 
 1. **Config, dependency, schema** — T1.1 `PyJWT[crypto]` + 9
    `keycloak.*` knobs; T1.2 migration v8 (`accounts` rebuild +
-   `oidc_pending`); T1.3 `accounts` helpers.
+   `oidc_pending`, plaintext PKCE verifier); T1.3 `accounts` helpers.
 2. **Identity core** — T2.1 RSA/JWKS/token fixture; T2.2 verifier +
    issuer registry; T2.3 mirror + config accessors; T2.4 web flow
    (PKCE/state/nonce).
 3. **MCP integration** — T3.1 Keycloak as 4th credential in
-   `mcp/auth.py`.
-4. **Web sign-in** — T4.1 `/api/auth/keycloak` + callback;
-   T4.2 entry-point link + password-less message.
+   `mcp/auth.py` (required `email` claim, first-call `enabled` gate).
+4. **Web sign-in** — T4.1 status/entry/callback handlers (302
+   fragment landing, error to the sign-in form); T4.2 entry-point
+   link + password-less message; T4.3 Playwright browser smoke
+   against a stubbed Keycloak.
 5. **Health and provisioning** — T5.1 `check_keycloak`;
    T5.2 `provision.py` (realm, two clients, three roles);
    T5.3 `tenant create` KC step.
-6. **Verification** — T6.1 full suite + guards + `openspec validate`;
-   T6.2 live Keycloak smoke (human input: local `KB_KEYCLOAK__*`
-   base URL + admin credentials only).
+6. **Verification** — T6.1 full suite + e2e + guards +
+   `openspec validate`; T6.2 live Keycloak smoke (human input:
+   local `KB_KEYCLOAK__*` base URL + admin credentials only).
 
 Human-input / access needs: only T6.2 (and initial enablement)
 need the local Keycloak base URL and admin credentials, kept in
 local config/env — never committed. No other task needs human
 input; all fixtures are local (generated RSA key, stubbed JWKS /
-Admin API).
+Admin API / fake-Keycloak HTTP stub for the e2e smoke).

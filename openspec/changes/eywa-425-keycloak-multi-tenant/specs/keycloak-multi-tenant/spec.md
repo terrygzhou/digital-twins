@@ -21,7 +21,7 @@ registry, never from a client-supplied tenant value.
 #### Scenario: Unknown or suspended realm fails closed (US-1, US-2 — AC-1.2)
 - **WHEN** a caller presents a credential from an unknown realm, or
   from a suspended or deleted tenant
-- **THEN** the call is rejected (unknown) or forbidden (suspended/deleted)
+- **THEN** the call is rejected (unknown or deleted) or forbidden (suspended)
 
 ### Requirement: Credentials are validated fail-closed (FR-2)
 Identity-provider credentials SHALL be validated against the issuing
@@ -112,13 +112,14 @@ realms; disabled SHALL not report as a failure.
 ### Requirement: Provisioning creates the realm (FR-8)
 Provisioning a tenant SHALL create the tenant record, per-tenant
 stores and, when enabled and configured, a matching Keycloak realm
-with the `digital-twins` client and the three `dt-*` roles,
-idempotently; a failed realm step leaves the tenant active and
-retryable.
+with two per-surface clients (`digital-twins-web` /
+`digital-twins-mcp`, distinct audiences) and the three `dt-*`
+roles, idempotently; a failed realm step leaves the tenant active
+and retryable.
 
 #### Scenario: Provisioning twice creates one of each (US-5 — AC-8.1)
 - **WHEN** a new tenant is provisioned twice
-- **THEN** exactly one tenant record, one realm, one client and
+- **THEN** exactly one tenant record, one realm, two clients and
   three roles exist, and a first sign-in ingests into its stores
 
 #### Scenario: Realm step failure is retryable (US-5 — AC-8.2)

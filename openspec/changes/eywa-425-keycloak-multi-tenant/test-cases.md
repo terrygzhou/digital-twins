@@ -270,6 +270,58 @@
 
 ---
 
+## TC-US1-11: Token exchange sends the original PKCE verifier, not a hash
+
+**User story:** US-1
+
+**Traces to:** FR-3 (US-1), AC-3.1
+
+**Type:** integration
+
+**Priority:** Must
+
+**Preconditions:** Pending flow created via `start_flow`; stubbed token endpoint recording the `code_verifier` it receives.
+
+**Steps (Given / When / Then):**
+
+1. Given a pending OIDC flow with a plaintext verifier stored server-side
+2. When the callback exchanges the code
+3. Then the token endpoint receives the original verifier (not its hash), and the pending row is deleted before the exchange
+
+**Expected result:** `code_verifier` matches the value generated at `start_flow`; pending row gone after the exchange.
+
+**Evidence:** `tests/integration/test_keycloak_web.py` — `test_exchange_sends_plaintext_verifier`
+
+**Status:** Not run
+
+---
+
+## TC-US1-12: Browser sign-in entry point and callback landing (Playwright)
+
+**User story:** US-1
+
+**Traces to:** FR-3 (US-1), AC-3.1, SRS-NFR-6
+
+**Type:** e2e
+
+**Priority:** Must
+
+**Preconditions:** Playwright (dev extra) + Chromium installed; web app served locally; fake-Keycloak HTTP stub serving authorize → callback with a code and the T2.1 token/userinfo fixtures; tenant `keyva` active.
+
+**Steps (Given / When / Then):**
+
+1. Given Keycloak enabled, a browser opens the sign-in page
+2. When the page loads, the "Sign in with Keycloak" link is present below the local sign-in form, keyboard-reachable in tab order, labelled for assistive technology, and shows visible focus; clicking it redirects through the stub and lands signed in, tenant-scoped to `keyva` (no raw JSON shown)
+3. Then, with Keycloak disabled, the link is absent from the DOM entirely, and an `access_denied` callback returns to the sign-in form with the message in the `role="alert"` region
+
+**Expected result:** Enabled → accessible link → session established, tenant-scoped; disabled → no element; error → form + alert message, no session.
+
+**Evidence:** `tests/e2e/test_keycloak_signin.py` — `test_keycloak_entry_point_and_callback_landing`
+
+**Status:** Not run
+
+---
+
 ## TC-US2-01: Valid MCP realm token resolves to realm tenant stores
 
 **User story:** US-2
@@ -498,7 +550,7 @@
 
 **Expected result:** Schedule list scoped to `keyva`; install settings 403/404.
 
-**Evidence:** `tests/integration/test_keycloak_mcp.py` — `test_tenant_admin_schedule_scope` (or web equivalent in `test_keycloak_web.py`)
+**Evidence:** `tests/integration/test_keycloak_web.py` — `test_tenant_admin_schedule_scope`
 
 **Status:** Not run
 
@@ -707,6 +759,32 @@
 **Expected result:** Both guards pass; `get(cfg, 'keycloak.*')` resolves via env → local file → default.
 
 **Evidence:** `tests/unit/test_knob_docs.py` — `test_all_knobs_documented` (plus `tests/integration/test_portability.py`)
+
+**Status:** Not run
+
+---
+
+## TC-US4-06: Existing accounts, tokens and schedules survive the v8 migration
+
+**User story:** US-4
+
+**Traces to:** FR-6 (US-4), AC-6.1, SRS-NFR-8
+
+**Type:** integration
+
+**Priority:** Must
+
+**Preconditions:** Migrated v7 DB seeded with local accounts, personal/service tokens and schedules; `apply_v8` run.
+
+**Steps (Given / When / Then):**
+
+1. Given a v7 database with existing accounts, tokens and schedules
+2. When `apply_v8` migrates it to v8
+3. Then every row and id is preserved, `foreign_key_check` is clean, and the existing accounts/tokens still authenticate
+
+**Expected result:** Row counts and ids unchanged; no data rewritten beyond the `accounts` copy; local sign-in and tokens work as before.
+
+**Evidence:** `tests/unit/test_migration_v8.py` — `test_v8_preserves_existing_rows`
 
 **Status:** Not run
 
