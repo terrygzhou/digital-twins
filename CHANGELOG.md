@@ -3,6 +3,19 @@
 All notable changes to `digital-twins` are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/); versioning: SemVer.
 
+## [1.1.0] - 2026-12-28
+
+### Added
+- **Deep research (spec 028):** `research_run` MCP tool — web search → LLM synthesis, with pluggable search providers, optional KB ingestion, and new `research.*` knobs. New `digital_twins/research/` package (`pipeline`, `providers`, `state`); `apply_v7` migration (additive-only, `user_version` 6 → 7) adds the `research_runs` table + status index.
+- **Tenant binding + hybrid retrieval + `kb_chat` grounding (spec 026, Phase 1):** tenant-aware store binding in MCP dispatch, new `digital_twins/retrieval.py` hybrid retrieval, and grounded `kb_chat` answers.
+- **Cross-item dedup:** `chunk_hash` dedup in the ingest pipeline (same chunk content from different items collapses to one point), plus a built-in `hermesprofiles` source.
+- **New agent-session sources:** Codex, Gemini, Multica, and OpenCode session sources.
+- **Canonical deployment:** `docker/docker-compose.infra.yml` (Qdrant + Neo4j only) and versioned `scripts/redeploy.sh` for the app image; `GIT_SHA` build-arg stamps `org.opencontainers.image.revision` for traceability. Root `docker-compose.yml` aligned with the infra pins.
+- **Neo4j Community channel-scope guard** (EYWA-110, ADR-010): tenant binding degrades to channel partitioning on Community 5.26.
+
+### Fixed
+- IMAP header/text assembly by marker, not first hit; Neo4j auth-aware healthcheck; `gitleaks` gate on HEAD history only (EYWA-402); `transformers` bumped to 5.27.1 (CVE-2026-145808); redeploy quoting / mail-grep / LLM-key fallback fixes.
+
 ## [1.0.0] - 2026-11-17
 
 ### Added

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Repo-owned redeploy of the digital-twins stack:
-#   1. Build digital-twins:1.0.0 (alias personal-kb:1.0.1-eywa400) from $REPO.
+#   1. Build digital-twins:1.1.0 (alias personal-kb:1.0.1-eywa400) from $REPO.
 #   2. Bring up Qdrant + Neo4j from docker/docker-compose.infra.yml and
 #      wait until both report healthy.
 #   3. Recreate the digital-twins app container with an EXPLICIT env list
@@ -20,7 +20,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IMAGE=digital-twins:1.0.0
+IMAGE=digital-twins:1.1.0
 IMAGE_ALIAS=personal-kb:1.0.1-eywa400
 NAME=digital-twins
 ENV_FILE="$REPO/docker/.env"

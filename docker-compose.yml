@@ -130,7 +130,7 @@ services:
 
   digital-twins:
     build: .
-    image: digital-twins:1.0.0
+    image: digital-twins:1.1.0
     environment:
       KB_QDRANT__URL: "http://${QDRANT_HOST:-qdrant}:6333"
       KB_NEO4J__URL: "bolt://${NEO4J_HOST:-neo4j}:7687"
