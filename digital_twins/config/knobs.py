@@ -24,6 +24,7 @@ GROUP_EXTRACTION = "Extraction"
 GROUP_PIPELINE = "Pipeline"
 GROUP_INSIGHTS = "Insights"
 GROUP_RESEARCH = "Deep Research"
+GROUP_KEYCLOAK = "Keycloak"
 
 # --- registry ------------------------------------------------------------------
 #
@@ -370,6 +371,55 @@ KNOBS: dict[str, dict] = {
         "doc": "Items per pipeline sub-batch; each sub-batch commits its own "
                "Qdrant upsert + graph upsert + highwater checkpoint. 0 = "
                "legacy single-batch behavior.",
+    },
+
+    # --- Keycloak (EYWA-425 multi-tenant identity) ---
+    "keycloak.enabled": {
+        "type": "bool", "default": False,
+        "env": "KB_KEYCLOAK__ENABLED", "group": GROUP_KEYCLOAK,
+        "doc": "Enable Keycloak as the identity source (one realm per tenant). Default off.",
+    },
+    "keycloak.base_url": {
+        "type": "str", "default": "",
+        "env": "KB_KEYCLOAK__BASE_URL", "group": GROUP_KEYCLOAK,
+        "doc": "Keycloak base URL (local config/env only, never shipped). Required when enabled.",
+    },
+    "keycloak.web_client_id": {
+        "type": "str", "default": "digital-twins-web",
+        "env": "KB_KEYCLOAK__WEB_CLIENT_ID", "group": GROUP_KEYCLOAK,
+    },
+    "keycloak.web_audience": {
+        "type": "str", "default": "digital-twins-web",
+        "env": "KB_KEYCLOAK__WEB_AUDIENCE", "group": GROUP_KEYCLOAK,
+    },
+    "keycloak.mcp_client_id": {
+        "type": "str", "default": "digital-twins-mcp",
+        "env": "KB_KEYCLOAK__MCP_CLIENT_ID", "group": GROUP_KEYCLOAK,
+    },
+    "keycloak.mcp_audience": {
+        "type": "str", "default": "digital-twins-mcp",
+        "env": "KB_KEYCLOAK__MCP_AUDIENCE", "group": GROUP_KEYCLOAK,
+    },
+    "keycloak.admin_username": {
+        "type": "str", "default": None,
+        "env": "KB_KEYCLOAK__ADMIN_USERNAME", "group": GROUP_KEYCLOAK,
+    },
+    "keycloak.admin_password": {
+        "type": "str", "default": None,
+        "env": "KB_KEYCLOAK__ADMIN_PASSWORD", "group": GROUP_KEYCLOAK,
+    },
+    "keycloak.algorithm": {
+        "type": "str", "default": "RS256",
+        "env": "KB_KEYCLOAK__ALGORITHM", "group": GROUP_KEYCLOAK,
+        "doc": "Pinned JWT algorithm; only RS256 is accepted.",
+    },
+    "keycloak.clock_leeway_s": {
+        "type": "int", "default": 60,
+        "env": "KB_KEYCLOAK__CLOCK_LEEWAY_S", "group": GROUP_KEYCLOAK,
+    },
+    "keycloak.jwks_cache_ttl_s": {
+        "type": "int", "default": 300,
+        "env": "KB_KEYCLOAK__JWKS_CACHE_TTL_S", "group": GROUP_KEYCLOAK,
     },
 
     # --- Sources (per built-in source: enabled / max_items / timeout_s) ---

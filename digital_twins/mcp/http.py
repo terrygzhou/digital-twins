@@ -120,7 +120,7 @@ def _build_handler_cls(db, service_account_email: str,
     """
     if dispatch is None:
         dispatch = _dispatch.dispatch
-    authenticator = mcp_authenticator(db, service_account_email)
+    authenticator = mcp_authenticator(db, service_account_email, cfg=config)
 
     class Handler(BaseHTTPRequestHandler):
         # Silence the default access log (tests do not want it on stderr).

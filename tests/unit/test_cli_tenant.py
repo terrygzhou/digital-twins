@@ -493,3 +493,21 @@ def test_service_token_revoke_suspended_tenant_fails(config_env, runner,
                     "--slug", "kb-pk",
                     "--token", "dummy-token")
     assert result.exit_code != 0
+
+
+def test_tenant_create_keycloak_step_when_enabled(config_env, runner, monkeypatch):
+    """EYWA-425 T5.3: enabled -> provision_realm runs after store steps."""
+    monkeypatch.setattr(cli_mod, "_qdrant_client", lambda cfg: FakeQdrant())
+    monkeypatch.setenv("KB_KEYCLOAK__ENABLED", "true")
+    monkeypatch.setenv("KB_KEYCLOAK__BASE_URL", "http://kc")
+    seen = {}
+    from digital_twins.keycloak.provision import RealmResult
+    import digital_twins.keycloak.provision as prov
+    def fake_provision(cfg, *, slug, name=None, **kw):
+        seen["slug"] = slug
+        return RealmResult("created", "")
+    monkeypatch.setattr(prov, "provision_realm", fake_provision)
+    result = invoke(runner, "create", "--slug", "acme")
+    assert result.exit_code == 0, result.output
+    assert seen["slug"] == "acme"
+    assert "keycloak realm: created" in result.output

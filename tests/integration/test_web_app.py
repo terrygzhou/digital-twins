@@ -53,6 +53,8 @@ EXPECTED_FETCH_TARGETS = frozenset({
     "/api/dashboard/accounts",
     "/api/dashboard/jobs",
     "/api/dashboard/models",
+    "/api/auth/keycloak/status",
+    "/api/auth/credentials",
 })
 
 _READY_TIMEOUT_S = 5.0

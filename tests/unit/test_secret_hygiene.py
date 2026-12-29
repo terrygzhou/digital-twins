@@ -132,7 +132,7 @@ def test_credential_absent_from_log_records(service, logged_records,
 
     cfg = make_cfg()
     for res in run_health_checks(cfg):
-        assert res.endpoint in ("qdrant", "neo4j", "llm", "embedding")
+        assert res.endpoint in ("qdrant", "neo4j", "llm", "embedding", "keycloak")
 
     text = all_log_text(logged_records)
     secret = ALL_CREDENTIALS[service]

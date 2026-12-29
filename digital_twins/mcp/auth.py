@@ -42,7 +42,7 @@ from .. import accounts as _accounts
 from .. import auth as _auth
 
 
-def mcp_authenticator(db, service_account_email: str = "system"):
+def mcp_authenticator(db, service_account_email: str = "system", cfg=None):
     """Build the MCP ``authenticate(headers) -> (ok, tenant_id, account_email)``
     callable.
 
@@ -124,7 +124,43 @@ def mcp_authenticator(db, service_account_email: str = "system"):
                 return (False, None, "account no longer exists")
             return (True, 1, email)
 
-        # 4) a Bearer that matches none of the above: unknown →
+        # 4) Keycloak access token (EYWA-425, only when enabled).
+        #    A present-but-dead token fails closed (no fall-through).
+        if cfg is not None:
+            from digital_twins.config.schema import get as _get
+            if _get(cfg, "keycloak.enabled"):
+                from digital_twins.keycloak import verify_token
+                from digital_twins.keycloak.config import base_url as _kc_base
+                try:
+                    ident = verify_token(
+                        cfg, db, token,
+                        audience=_get(cfg, "keycloak.mcp_audience")
+                        or "digital-twins-mcp",
+                        surface="mcp", base_url=_kc_base(cfg))
+                except Exception as exc:
+                    from digital_twins.keycloak.verifier import TenantForbidden
+                    if isinstance(exc, TenantForbidden):
+                        return (False, None, "tenant suspended")
+                    return (False, None, None)
+                # First-call mirror gates on userinfo enabled/email_verified.
+                from digital_twins.keycloak.webflow import fetch_userinfo
+                from digital_twins.keycloak.mirror import mirror
+                if _accounts.get_account_by_external(
+                        db, ident.realm_slug, ident.subject) is None:
+                    try:
+                        info = fetch_userinfo(
+                            cfg, base_url=_kc_base(cfg),
+                            realm_slug=ident.realm_slug, access_token=token)
+                    except Exception:
+                        info = {}
+                    if info.get("enabled") is False or info.get("email_verified") is False:
+                        return (False, None, None)
+                mirror(db, realm_slug=ident.realm_slug,
+                       tenant_id=ident.tenant_id or 1, subject=ident.subject,
+                       email=ident.email, realm_roles=ident.roles)
+                return (True, ident.tenant_id, ident.email)
+
+        # 5) a Bearer that matches none of the above: unknown →
         #    (False, None, None) (401-class; mirrors 003's /status
         #    behavior).
         return (False, None, None)

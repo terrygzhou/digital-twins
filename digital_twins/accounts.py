@@ -220,6 +220,48 @@ def delete_account(db, email: str) -> None:
         raise
 
 
+def get_account_by_external(db, realm: str, subject: str):
+    """Account row for (external_realm, external_subject), or None."""
+    return db.execute(
+        "SELECT id, email, role, tenant_id, password_hash "
+        "FROM accounts WHERE external_realm=? AND external_subject=?",
+        (realm, subject)).fetchone()
+
+
+def get_account_by_tenant_email(db, tenant_id: int, email: str):
+    """Account row for (tenant_id, email), or None."""
+    return db.execute(
+        "SELECT id, email, role, tenant_id, password_hash "
+        "FROM accounts WHERE tenant_id=? AND email=?",
+        (tenant_id, email)).fetchone()
+
+
+def set_role_for_keycloak(db, tenant_id: int, email: str, role: str) -> None:
+    """Set role for a Keycloak-mirrored account, bypassing LastAdminError."""
+    db.execute(
+        "UPDATE accounts SET role=? WHERE tenant_id=? AND email=?",
+        (role, tenant_id, email))
+    db.commit()
+
+
+def create_keycloak_account(db, tenant_id: int, email: str, role: str,
+                            realm: str, subject: str) -> None:
+    """Insert a password-less Keycloak-mirrored account."""
+    now = _now()
+    try:
+        db.execute(
+            "INSERT INTO accounts (email, role, password_hash, "
+            "created_at, last_active, tenant_id, external_realm, "
+            "external_subject) VALUES (?, ?, NULL, ?, ?, ?, ?, ?)",
+            (email, role, now, now, tenant_id, realm, subject),
+        )
+        db.commit()
+    except sqlite3.IntegrityError as exc:
+        db.rollback()
+        raise DuplicateEmailError(
+            f"account already exists in tenant {tenant_id}: {email}") from exc
+
+
 def count_admins(db) -> int:
     """Number of accounts currently holding the ``admin`` role."""
     return db.execute(

@@ -206,7 +206,7 @@ def test_local_mode_preflight_passes(
     cfg = _cfg_with_fs(tmp_path, fs_dir)
     # preflight must not raise
     ok_services = preflight(cfg)
-    assert ok_services == ["qdrant", "neo4j", "llm", "embedding"]
+    assert ok_services == ["qdrant", "neo4j", "llm", "embedding", "keycloak"]
 
 
 def test_external_mode_preflight_passes(
@@ -240,7 +240,7 @@ def test_external_mode_preflight_passes(
 
     # preflight must not raise
     ok_services = preflight(cfg)
-    assert ok_services == ["qdrant", "neo4j", "llm", "embedding"]
+    assert ok_services == ["qdrant", "neo4j", "llm", "embedding", "keycloak"]
 
 
 def test_mode_switch_parity_point_count_and_point_id(

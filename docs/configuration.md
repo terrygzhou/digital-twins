@@ -255,6 +255,24 @@ KB Qdrant collection.
 | mcp.host | str | 127.0.0.1 | KB_MCP__HOST | Address the MCP HTTP server binds to; use `0.0.0.0` for remote access. |
 | mcp.service_account_email | str | system | KB_MCP__SERVICE_ACCOUNT_EMAIL | Service-account address the MCP service runs as. |
 
+## Keycloak (EYWA-425)
+
+Keycloak multi-tenant identity, opt-in and default off. One realm per tenant slug; the tenant is derived from the credential issuer. Base URL and admin credentials live in local config/env only.
+
+| knob | type | default | env var | notes |
+|---|---|---|---|---|
+| keycloak.enabled | bool | false | KB_KEYCLOAK__ENABLED | Enable Keycloak as the identity source. Default off. |
+| keycloak.base_url | str |  | KB_KEYCLOAK__BASE_URL | Keycloak base URL. Required when enabled. |
+| keycloak.web_client_id | str | digital-twins-web | KB_KEYCLOAK__WEB_CLIENT_ID | Web OIDC client id. |
+| keycloak.web_audience | str | digital-twins-web | KB_KEYCLOAK__WEB_AUDIENCE | Web audience. |
+| keycloak.mcp_client_id | str | digital-twins-mcp | KB_KEYCLOAK__MCP_CLIENT_ID | MCP OIDC client id. |
+| keycloak.mcp_audience | str | digital-twins-mcp | KB_KEYCLOAK__MCP_AUDIENCE | MCP audience. |
+| keycloak.admin_username | str | ~ | KB_KEYCLOAK__ADMIN_USERNAME | Provisioning admin username. |
+| keycloak.admin_password | str | ~ | KB_KEYCLOAK__ADMIN_PASSWORD | Provisioning admin password. |
+| keycloak.algorithm | str | RS256 | KB_KEYCLOAK__ALGORITHM | Pinned JWT algorithm; only RS256 accepted. |
+| keycloak.clock_leeway_s | int | 60 | KB_KEYCLOAK__CLOCK_LEEWAY_S | JWT clock leeway in seconds. |
+| keycloak.jwks_cache_ttl_s | int | 300 | KB_KEYCLOAK__JWKS_CACHE_TTL_S | JWKS cache TTL in seconds. |
+
 ## Web
 
 | knob | type | default | env var | notes |

@@ -8,7 +8,8 @@ changes are rolled back, and `user_version` only advances after the step
 commits. A subsequent `migrate()` call re-runs the failed step from scratch.
 """
 
-from .models import apply_v1, apply_v2, apply_v3, apply_v4, apply_v6, apply_v7
+from .models import (apply_v1, apply_v2, apply_v3, apply_v4, apply_v6,
+                     apply_v7, apply_v8)
 
 MIGRATIONS = [
     # (target user_version, apply function)
@@ -18,9 +19,10 @@ MIGRATIONS = [
     (4, apply_v4),
     (6, apply_v6),          # 025 multi-tenant (additive-only, NFR-15)
     (7, apply_v7),          # 028 deep-research (research_runs table)
+    (8, apply_v8),          # EYWA-425 Keycloak identity mirror + oidc_pending
 ]
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 def migrate(conn) -> int:

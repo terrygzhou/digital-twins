@@ -2243,10 +2243,22 @@ def create(slug: str, name: str | None) -> None:
         provision_tenant, TenantError)
 
     db, _, _ = _tenant_auth_gate()
+    _cfg = load()
+    _kc_enabled = bool(get(_cfg, "keycloak.enabled"))
     try:
         tenant_id = provision_tenant(db, slug, name=name,
                                      dimension=_EMBEDDING_DIMENSION)
     except TenantError as exc:
+        from digital_twins.tenant_service import DuplicateSlug
+        if _kc_enabled and isinstance(exc, DuplicateSlug):
+            # Re-run: stores already provisioned; retry only the KC step.
+            from digital_twins.keycloak.provision import provision_realm
+            result = provision_realm(_cfg, slug=slug, name=name)
+            click.echo(
+                f"keycloak realm: {result.status}"
+                + (f" ({result.next_step})" if result.next_step else ""))
+            db.close()
+            return
         click.echo(str(exc), err=True)
         raise SystemExit(2)
     finally:
@@ -2292,6 +2304,12 @@ def create(slug: str, name: str | None) -> None:
                     f"tenant {slug} partitions on channel "
                     f"within the default `neo4j` DB",
                     err=True)
+    if _kc_enabled:
+        from digital_twins.keycloak.provision import provision_realm
+        result = provision_realm(_cfg, slug=slug, name=name)
+        click.echo(
+            f"keycloak realm: {result.status}"
+            + (f" ({result.next_step})" if result.next_step else ""))
     db.close()
 
     click.echo(
