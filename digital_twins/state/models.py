@@ -410,6 +410,103 @@ def apply_v7(conn) -> None:
     conn.executescript(DDL_V7)
 
 
+# --- EYWA-425 Keycloak multi-tenant identity (v8) ---------------------------
+
+def apply_v8(conn) -> None:
+    """Apply the v8 Keycloak schema (EYWA-425).
+
+    1. Rebuild ``accounts``: ``email`` uniqueness becomes tenant-scoped
+       (``UNIQUE(tenant_id, email)``) so one email can live in two
+       realms; add nullable ``external_realm`` / ``external_subject``
+       plus a unique index on the pair. Every existing row/id/column
+       is preserved (v6 rebuild precedent).
+    2. Create ``oidc_pending``: server-side single-use PKCE flows
+       (plaintext ``verifier`` — it must be sent back verbatim;
+       ``state`` stored hashed only).
+
+    Idempotent: no-op when the new columns already exist.
+    """
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(accounts)")}
+    if "external_realm" not in cols or "external_subject" not in cols:
+        conn.execute("PRAGMA legacy_alter_table=ON")
+        old_cols = [r[1] for r in conn.execute("PRAGMA table_info(accounts)")]
+        # Rebuild preserving every existing column + its declaration.
+        decls = []
+        for c in old_cols:
+            if c == "id":
+                decls.append("id INTEGER PRIMARY KEY AUTOINCREMENT")
+            else:
+                decls.append(_col_type(conn, "accounts", c))
+        decls.append("external_realm TEXT")
+        decls.append("external_subject TEXT")
+        conn.execute(
+            "CREATE TABLE accounts_new (\n    "
+            + ",\n    ".join(decls)
+            + ",\n    UNIQUE (tenant_id, email)\n)"
+        )
+        conn.execute(
+            f"INSERT INTO accounts_new ({', '.join(old_cols)}, "
+            "external_realm, external_subject) SELECT "
+            f"{', '.join(old_cols)}, NULL, NULL FROM accounts"
+        )
+        conn.execute("DROP TABLE accounts")
+        conn.execute("ALTER TABLE accounts_new RENAME TO accounts")
+        conn.execute("PRAGMA legacy_alter_table=OFF")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_external "
+        "ON accounts(external_realm, external_subject)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS oidc_pending ("
+        " state_hash TEXT PRIMARY KEY, verifier TEXT NOT NULL,"
+        " nonce TEXT NOT NULL, redirect_uri TEXT NOT NULL,"
+        " created_at TEXT NOT NULL, expires_at TEXT NOT NULL,"
+        " realm_slug TEXT NOT NULL DEFAULT '')"
+    )
+    # Child tables FK'd on accounts(email) alone need the composite
+    # (tenant_id, email) key now; rebuild them preserving rows.
+    for child in ("personal_tokens", "sessions"):
+        _rebuild_child_fk(conn, child)
+    conn.execute("PRAGMA foreign_key_check")
+
+
+def _rebuild_child_fk(conn, table: str) -> None:
+    """Rebuild ``table`` with FK (tenant_id, email) -> accounts(tenant_id, email)."""
+    cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+    if "tenant_id" in cols:
+        return
+    decls = []
+    for c in cols:
+        if c == "id":
+            decls.append("id INTEGER PRIMARY KEY AUTOINCREMENT")
+        elif c == "account_email":
+            decls.append("account_email TEXT NOT NULL")
+        else:
+            decls.append(_col_type(conn, table, c))
+    decls.append("tenant_id INTEGER NOT NULL DEFAULT 1")
+    decls.append(
+        "FOREIGN KEY (tenant_id, account_email) "
+        "REFERENCES accounts(tenant_id, email) ON DELETE CASCADE"
+    )
+    conn.execute(
+        f"CREATE TABLE {table}__new (\n    " + ",\n    ".join(decls) + "\n)"
+    )
+    conn.execute(
+        f"INSERT INTO {table}__new ({', '.join(cols)}, tenant_id) "
+        f"SELECT {', '.join(cols)}, 1 FROM {table}"
+    )
+    conn.execute(f"DROP TABLE {table}")
+    conn.execute(f"ALTER TABLE {table}__new RENAME TO {table}")
+    if table == "personal_tokens":
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_personal_tokens_hash "
+            "ON personal_tokens(token_hash)")
+    if table == "sessions":
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_token "
+            "ON sessions(session_token)")
+
+
 # --- highwater (resumability, NFR-9) --------------------------------------
 
 def upsert_highwater(conn, source: str, item_key: str, last_key: str,

@@ -341,7 +341,7 @@ def test_llm_context_window_malformed_json(monkeypatch):
 def test_run_health_checks_returns_one_per_endpoint():
     results = health.run_health_checks(_cfg(qdrant={}, neo4j={}, llm={}))
     assert [r.endpoint for r in results] == [
-        "qdrant", "neo4j", "llm", "embedding"]
+        "qdrant", "neo4j", "llm", "embedding", "keycloak"]
 
 
 def test_llm_models_404_is_not_ok(monkeypatch):

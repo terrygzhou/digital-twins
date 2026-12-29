@@ -130,7 +130,7 @@ def test_backfill_point_count_invariant(legacy_seeded, test_owner_tag):
     # Migrate 003-era DB to the current schema version (v7 since 028)
     migrate(db)
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    assert version == 7, f"migrate() must land at v7, got {version}"
+    assert version == 8, f"migrate() must land at v8, got {version}"
 
     # Install tenant must be seeded by apply_v6
     rows = db.execute(

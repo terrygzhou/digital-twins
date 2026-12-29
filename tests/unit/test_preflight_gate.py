@@ -96,4 +96,4 @@ def test_preflight_passes_when_all_ok(monkeypatch):
     monkeypatch.setattr(h, "check_neo4j", _ok("neo4j"))
     monkeypatch.setattr(h, "check_llm", _ok("llm"))
     monkeypatch.setattr(h, "check_embedding", _ok("embedding"))
-    assert preflight(validate({})) == ["qdrant", "neo4j", "llm", "embedding"]
+    assert preflight(validate({})) == ["qdrant", "neo4j", "llm", "embedding", "keycloak"]

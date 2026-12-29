@@ -84,6 +84,23 @@ research:
   max_results: 5               # env: KB_RESEARCH__MAX_RESULTS (1–50)
   ingest: false                # env: KB_RESEARCH__INGEST (true = persist top results into KB)
 
+# --- Keycloak (EYWA-425 multi-tenant identity) ---
+# Opt-in, default off. One Keycloak realm per tenant slug; tenant is
+# derived from the credential issuer. Base URL / admin credentials live
+# in local config/env only, never shipped.
+keycloak:
+  enabled: false                # env: KB_KEYCLOAK__ENABLED
+  base_url: ""                  # env: KB_KEYCLOAK__BASE_URL (required when enabled)
+  web_client_id: "digital-twins-web"  # env: KB_KEYCLOAK__WEB_CLIENT_ID
+  web_audience: "digital-twins-web"    # env: KB_KEYCLOAK__WEB_AUDIENCE
+  mcp_client_id: "digital-twins-mcp"   # env: KB_KEYCLOAK__MCP_CLIENT_ID
+  mcp_audience: "digital-twins-mcp"      # env: KB_KEYCLOAK__MCP_AUDIENCE
+  admin_username: ""            # env: KB_KEYCLOAK__ADMIN_USERNAME
+  admin_password: ""            # env: KB_KEYCLOAK__ADMIN_PASSWORD
+  algorithm: "RS256"            # env: KB_KEYCLOAK__ALGORITHM (only RS256 accepted)
+  clock_leeway_s: 60            # env: KB_KEYCLOAK__CLOCK_LEEWAY_S
+  jwks_cache_ttl_s: 300         # env: KB_KEYCLOAK__JWKS_CACHE_TTL_S
+
 # --- Chunking ---
 chunking:
   max_chars: 800                  # env: KB_CHUNKING__MAX_CHARS

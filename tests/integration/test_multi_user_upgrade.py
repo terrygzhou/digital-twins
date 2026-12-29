@@ -192,8 +192,8 @@ def test_v2_to_v3_preserves_all_preexisting_tables(tmp_path):
     assert len(before["schedules"]) == 1, "precondition: one schedule row"
 
     v = migrations.migrate(conn)
-    assert v == 7, f"user_version must advance to 7, got {v}"
-    assert migrations.user_version(conn) == 7
+    assert v == 8, f"user_version must advance to 8, got {v}"
+    assert migrations.user_version(conn) == 8
 
     after = _snapshot(conn)
     for table in ("accounts", "highwater", "audit_runs", "schedules"):
@@ -293,14 +293,14 @@ def test_v2_to_v3_upgrade_is_idempotent(tmp_path):
     _seed_v2(conn)
 
     v1 = migrations.migrate(conn)
-    assert v1 == 7
+    assert v1 == 8
 
     tables_after_first = _table_names(conn)
     acct_cols_after_first = _accounts_columns(conn)
 
     v2 = migrations.migrate(conn)
-    assert v2 == 7, "re-run must not advance user_version past 7"
-    assert migrations.user_version(conn) == 7
+    assert v2 == 8, "re-run must not advance user_version past 8"
+    assert migrations.user_version(conn) == 8
 
     assert _table_names(conn) == tables_after_first, (
         "re-running migrate() changed the table set")

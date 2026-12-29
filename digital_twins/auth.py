@@ -113,10 +113,14 @@ def create_personal_token(db, account_email: str) -> tuple[int, str]:
     """
     plaintext = os.urandom(32).hex()
     stored = hash_password(plaintext)
+    _row = db.execute(
+        "SELECT tenant_id FROM accounts WHERE email=?",
+        (account_email,)).fetchone()
+    _tenant_id = _row[0] if _row else 1
     cur = db.execute(
-        "INSERT INTO personal_tokens (account_email, token_hash, created_at, revoked) "
-        "VALUES (?, ?, ?, 0)",
-        (account_email, stored, _now_iso()),
+        "INSERT INTO personal_tokens (account_email, token_hash, created_at, revoked, tenant_id) "
+        "VALUES (?, ?, ?, 0, ?)",
+        (account_email, stored, _now_iso(), _tenant_id),
     )
     db.commit()
     return (cur.lastrowid, plaintext)
@@ -223,10 +227,14 @@ def create_session(db, account_email: str) -> tuple[str, str]:
         datetime.fromisoformat(created_at)
         + timedelta(hours=SESSION_TTL_HOURS)
     ).isoformat(timespec="seconds")
+    _row = db.execute(
+        "SELECT tenant_id FROM accounts WHERE email=?",
+        (account_email,)).fetchone()
+    _tenant_id = _row[0] if _row else 1
     db.execute(
         "INSERT INTO sessions (session_token, account_email, created_at, "
-        "expires_at, revoked) VALUES (?, ?, ?, ?, 0)",
-        (stored, account_email, created_at, expires_at),
+        "expires_at, revoked, tenant_id) VALUES (?, ?, ?, ?, 0, ?)",
+        (stored, account_email, created_at, expires_at, _tenant_id),
     )
     db.commit()
     return (plaintext, expires_at)

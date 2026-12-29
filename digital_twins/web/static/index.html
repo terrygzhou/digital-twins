@@ -37,7 +37,8 @@
         </div>
         <p id="credentials-error" class="error" role="alert"></p>
         <p id="credentials-note" class="hint" hidden></p>
-        <p id="signin-error" class="error" role="alert"></p>
+        <p id="signin-error" class="error" role="alert" tabindex="-1"></p>
+        <div id="keycloak-entry"></div>
       </form>
     </div>
 
@@ -1182,9 +1183,35 @@ clearError("channels-error");
     });
     el("services-test-all-btn").addEventListener("click", testAllServices);
 
+    // Keycloak entry point (EYWA-425): insert only when enabled.
+    fetch("/api/auth/keycloak/status").then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data && data.enabled) {
+          var a = document.createElement("a");
+          a.href = "/api/auth/keycloak";
+          a.textContent = "Sign in with Keycloak";
+          a.className = "btn ghost";
+          el("keycloak-entry").appendChild(a);
+        }
+      }).catch(function () {});
+    // Keycloak callback landing: session token / error in the URL fragment.
+    if (window.location.hash) {
+      var frag = new URLSearchParams(window.location.hash.slice(1));
+      var kcToken = frag.get("session_token");
+      var kcError = frag.get("kc_error");
+      if (kcToken) {
+        token = kcToken;
+        try { localStorage.setItem(TOKEN_KEY, token); } catch (e) {}
+      } else if (kcError) {
+        showError("signin-error", { error: decodeURIComponent(kcError) });
+        var errNode = el("signin-error");
+        if (errNode) errNode.focus();
+      }
+      history.replaceState(null, "", window.location.pathname);
+    }
     // On page load: check for a stored token, validate it against /api/me.
     // If valid → main UI; otherwise → sign-in / sign-up forms.
-    try { token = localStorage.getItem(TOKEN_KEY); } catch (e) {}
+    try { if (!token) token = localStorage.getItem(TOKEN_KEY); } catch (e) {}
     bootstrap();
   })();
   </script>

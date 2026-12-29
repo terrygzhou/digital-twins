@@ -112,6 +112,9 @@ _AUTH_EXEMPT = (
     "/api/auth/signup",
     "/api/auth/signin",
     "/api/auth/signout",
+    "/api/auth/keycloak/status",
+    "/api/auth/keycloak",
+    "/api/auth/keycloak/callback",
 )
 
 # EYWA-402 / F-04: cap JSON request bodies. No legitimate auth/KB payload
@@ -363,6 +366,15 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         if path == "/api/auth/signout" and method == "POST":
             self._handle_signout()
             return
+        if path == "/api/auth/keycloak/status" and method == "GET":
+            self._handle_keycloak_status()
+            return
+        if path == "/api/auth/keycloak" and method == "GET":
+            self._handle_keycloak_start(query)
+            return
+        if path == "/api/auth/keycloak/callback" and method == "GET":
+            self._handle_keycloak_callback(query)
+            return
         self._send_json(404, {"error": "not_found", "path": path})
 
     def _dispatch_rest(self, method: str, path: str, query: str,
@@ -474,6 +486,12 @@ class _WebAppHandler(BaseHTTPRequestHandler):
                             extra_headers={"Retry-After": str(int(wait) + 1)})
             return
         with self.server._db_lock:
+            _row = self.server.db.execute(
+                "SELECT password_hash FROM accounts WHERE email=?",
+                (email,)).fetchone()
+            if _row is not None and _row[0] is None:
+                self._send_json(401, {"error": "sign in with Keycloak"})
+                return
             if not authenticate(self.server.db, email, password):
                 self.server._signin_limiter.record_failure(
                     throttle_key, time.monotonic())
@@ -489,6 +507,59 @@ class _WebAppHandler(BaseHTTPRequestHandler):
             "session_token": session_token,
             "expires_at": expires_at,
         })
+
+    # --- Keycloak OIDC (EYWA-425, §3.10) -----------------------------------
+
+    def _kc_enabled(self) -> bool:
+        try:
+            from digital_twins.config.schema import get as _get
+            return bool(_get(self.server.config, "keycloak.enabled"))
+        except Exception:
+            return False
+
+    def _handle_keycloak_status(self) -> None:
+        self._send_json(200, {"enabled": self._kc_enabled()})
+
+    def _handle_keycloak_start(self, query: str) -> None:
+        if not self._kc_enabled():
+            self._send_json(404, {"error": "keycloak_disabled"})
+            return
+        from urllib.parse import parse_qs
+        realm = (parse_qs(query).get("realm") or [""])[0]
+        if not realm:
+            self._send_json(400, {"error": "realm required"})
+            return
+        from digital_twins.keycloak.webflow import start_flow
+        with self.server._db_lock:
+            url = start_flow(self.server.config, self.server.db,
+                             realm_slug=realm)
+        self.send_response(302)
+        self.send_header("Location", url)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def _handle_keycloak_callback(self, query: str) -> None:
+        from urllib.parse import parse_qs, quote
+        qs = parse_qs(query)
+        state = (qs.get("state") or [""])[0]
+        code = (qs.get("code") or [""])[0] or None
+        error = (qs.get("error") or [""])[0] or None
+        from digital_twins.keycloak.webflow import complete_flow
+        from digital_twins.keycloak.verifier import KeycloakError
+        try:
+            with self.server._db_lock:
+                token = complete_flow(self.server.config, self.server.db,
+                                      state=state, code=code, error=error)
+        except KeycloakError as exc:
+            self.send_response(302)
+            self.send_header("Location", f"/#kc_error={quote(str(exc))}")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        self.send_response(302)
+        self.send_header("Location", f"/#session_token={token}")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
 
     def _handle_signout(self) -> None:
         # FR-017: signout needs a valid token to revoke — fail-closed (401

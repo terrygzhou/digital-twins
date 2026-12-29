@@ -432,7 +432,7 @@ def test_kb_health_per_endpoint_check_list(db, tmp_path):
     assert result["ok"] is True
     checks = result["checks"]
     assert [c["endpoint"] for c in checks] == [
-        "qdrant", "neo4j", "llm", "embedding"]  # 008 US1: 4 hard deps
+        "qdrant", "neo4j", "llm", "embedding", "keycloak"]  # 008 US1: 4 hard deps + EYWA-425 keycloak
     for c in checks:
         assert set(c.keys()) == {"endpoint", "ok", "detail", "remediation"}
     # With qdrant.url / neo4j.url / llm.endpoint all unconfigured, those

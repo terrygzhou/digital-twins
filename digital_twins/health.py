@@ -322,9 +322,41 @@ def check_embedding(cfg) -> HealthResult:
             status="unreachable")
 
 
-def run_health_checks(cfg) -> list:
+def check_keycloak(cfg, db=None) -> HealthResult:
+    """Keycloak discovery probe (EYWA-425 §3.7). Always ok=True."""
+    enabled = bool(get(cfg, "keycloak.enabled"))
+    base = (get(cfg, "keycloak.base_url") or "").strip()
+    if not enabled or not base:
+        return HealthResult(
+            "keycloak", True, "Keycloak disabled (default)",
+            "set KB_KEYCLOAK__ENABLED=true and KB_KEYCLOAK__BASE_URL=...",
+            status="unconfigured")
+    target = base.rstrip("/") + "/realms/master/.well-known/openid-configuration"
+    try:
+        req = urllib.request.Request(target)
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            resp.read()
+    except Exception as exc:
+        return HealthResult(
+            "keycloak", True, f"unreachable: {type(exc).__name__}: {_scrub(str(exc))}",
+            "check KB_KEYCLOAK__BASE_URL points at a live Keycloak",
+            status="unreachable")
+    detail = "reachable"
+    if db is not None:
+        try:
+            n = db.execute(
+                "SELECT COUNT(*) FROM tenants WHERE status != 'deleted'").fetchone()[0]
+            detail += f"; known realms: {n}"
+        except Exception:
+            detail += "; known realms: count unavailable"
+    else:
+        detail += "; known realms: count unavailable"
+    return HealthResult("keycloak", True, detail, status="reachable")
+
+
+def run_health_checks(cfg, db=None) -> list:
     return [check_qdrant(cfg), check_neo4j(cfg), check_llm(cfg),
-            check_embedding(cfg)]
+            check_embedding(cfg), check_keycloak(cfg, db=db)]
 
 
 def preflight(cfg) -> list:

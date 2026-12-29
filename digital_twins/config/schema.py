@@ -72,6 +72,18 @@ DEFAULTS: dict = {
     "research.searxng_url": None,
     "research.max_results": 5,
     "research.ingest": False,
+    # Keycloak multi-tenant identity (EYWA-425): opt-in, default off.
+    "keycloak.enabled": False,
+    "keycloak.base_url": "",
+    "keycloak.web_client_id": "digital-twins-web",
+    "keycloak.web_audience": "digital-twins-web",
+    "keycloak.mcp_client_id": "digital-twins-mcp",
+    "keycloak.mcp_audience": "digital-twins-mcp",
+    "keycloak.admin_username": None,
+    "keycloak.admin_password": None,
+    "keycloak.algorithm": "RS256",
+    "keycloak.clock_leeway_s": 60,
+    "keycloak.jwks_cache_ttl_s": 300,
 }
 
 # string knobs that accept empty values (endpoints are placeholders until init)
@@ -83,6 +95,7 @@ _ALLOW_EMPTY: frozenset = frozenset({
     "extraction.prompt_version",
     "embedding.endpoint", "embedding.api_key",
     "research.tavily_api_key", "research.serpapi_key", "research.searxng_url",
+    "keycloak.base_url", "keycloak.admin_username", "keycloak.admin_password",
 })
 
 # Knobs with an int type that aren't in the legacy DEFAULTS registry
@@ -94,6 +107,7 @@ _INT_KNOBS: frozenset = frozenset({
     "extraction.concurrency", "pipeline.sub_batch_size",
     "insights.gap_degree",
     "research.max_results",
+    "keycloak.clock_leeway_s", "keycloak.jwks_cache_ttl_s",
 })
 
 EMBEDDING_DEVICES: tuple = ("auto", "cpu", "cuda")
@@ -303,7 +317,7 @@ def validate(cfg: dict) -> dict:
         "state_dir", "config_dir", "qdrant", "neo4j", "llm",
         "extraction", "pipeline", "insights",
         "embedding", "chunking", "scheduler", "sources",
-        "mcp", "web", "research",
+        "mcp", "web", "research", "keycloak",
     }
     out = {}
     for key, value in cfg.items():
@@ -323,7 +337,8 @@ def validate(cfg: dict) -> dict:
         elif key in ("state_dir", "config_dir"):
             out[key] = coerce(key, value)
         elif key in ("qdrant", "neo4j", "llm", "extraction", "pipeline",
-                     "embedding", "chunking", "scheduler", "mcp", "web"):
+                     "embedding", "chunking", "scheduler", "mcp", "web",
+                     "keycloak"):
             if not isinstance(value, dict):
                 raise SchemaError(f"{key}: must be a mapping")
             # For sections not in the legacy DEFAULTS registry (mcp, web),
@@ -359,7 +374,7 @@ def validate(cfg: dict) -> dict:
     # every section with a default is always present, even when omitted
     for section_key in ("qdrant", "neo4j", "llm", "extraction", "pipeline",
                         "embedding", "chunking", "scheduler", "insights",
-                      "mcp", "web"):
+                      "mcp", "web", "keycloak"):
         out.setdefault(section_key, {})
         for sub, default in DEFAULTS.items():
             if sub.startswith(section_key + "."):
