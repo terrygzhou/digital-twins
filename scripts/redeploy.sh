@@ -89,6 +89,14 @@ ENV_ARGS=(
   -e KB_STATE_DIR=/data
   -e KB_QDRANT__URL=http://127.0.0.1:6333
   -e KB_NEO4J__URL=bolt://127.0.0.1:7687
+  # 029: authenticate MCP/web callers against the idp-infra Keycloak
+  # (one realm per tenant: iss -> slug -> tenant_id -> kb-<slug> /
+  # neo4j channel scope).  Tenant channels (025 T5): keyva sees only
+  # keyva* + fs channels, personal-kb only fs + personal; install
+  # sees all configured sources.
+  -e KB_KEYCLOAK__ENABLED=true
+  -e KB_KEYCLOAK__BASE_URL=https://idp.eywalink.org/auth
+  -e 'KB_NEO4J__TENANT_CHANNELS={"install":["*"],"keyva":["keyva*","fs"],"personal-kb":["fs","personal"]}'
   -e KB_NEO4J__USER=neo4j
   -e KB_LLM__ENDPOINT=http://127.0.0.1:4001/v1
   -e KB_LLM__MODEL=muse-glimmer-1.5-30b

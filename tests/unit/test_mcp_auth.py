@@ -449,3 +449,48 @@ def test_cascade_deleted_session_token_fails_closed(db):
     assert ok is False
     assert tenant_id is None
     assert email_or_reason is None
+
+
+# ---------------------------------------------------------------------------
+# 029: personal / session tokens scope to the account's tenant
+# ---------------------------------------------------------------------------
+
+def test_personal_token_scopes_to_tenant_account(db):
+    """A personal token for a Keycloak-mirrored tenant account resolves
+    to that tenant (not the install tenant)."""
+    from digital_twins.accounts import create_keycloak_account
+    from digital_twins.mcp.auth import mcp_authenticator
+    from digital_twins.tenant_service import provision_tenant
+    tenant_id = provision_tenant(db, "keyva", name="Keyva")
+    create_keycloak_account(db, tenant_id, "mike@keyva.example",
+                            "reader", "keyva", "sub-mike")
+    _tid, plaintext = create_personal_token(db, "mike@keyva.example")
+    ok, resolved, email = mcp_authenticator(db)(_bearer(plaintext))
+    assert (ok, resolved, email) == (True, tenant_id, "mike@keyva.example")
+
+
+def test_session_token_scopes_to_tenant_account(db):
+    """A session token (web sign-in) likewise scopes to its tenant."""
+    from digital_twins.accounts import create_keycloak_account
+    from digital_twins.mcp.auth import mcp_authenticator
+    from digital_twins.tenant_service import provision_tenant
+    tenant_id = provision_tenant(db, "personal-kb", name="Personal KB")
+    create_keycloak_account(db, tenant_id, "carol@personal-kb.example",
+                            "reader", "personal-kb", "sub-carol")
+    plaintext, _expires = create_session(db, "carol@personal-kb.example")
+    ok, resolved, email = mcp_authenticator(db)(_bearer(plaintext))
+    assert (ok, resolved, email) == (
+        True, tenant_id, "carol@personal-kb.example")
+
+
+def test_account_tenant_id_prefers_keycloak_row(db):
+    """Same email in two tenants: the Keycloak-mirrored row wins."""
+    from digital_twins.accounts import (account_tenant_id,
+                                        create_keycloak_account)
+    from digital_twins.tenant_service import provision_tenant
+    tenant_id = provision_tenant(db, "keyva", name="Keyva")
+    create_account(db, "dup@example.com", "pw-dup")  # install tenant
+    create_keycloak_account(db, tenant_id, "dup@example.com",
+                            "reader", "keyva", "sub-dup")
+    assert account_tenant_id(db, "dup@example.com") == tenant_id
+    assert account_tenant_id(db, "nobody@example.com") is None

@@ -138,6 +138,11 @@ services:
       KB_NEO4J__PASSWORD: "${NEO4J_PASSWORD:?NEO4J_PASSWORD must be set in .env}"  # EYWA-402/F-02: no default password
       KB_LLM__ENDPOINT: "http://${LLM_ENDPOINT:-llm}:8000/v1"
       KB_EMBEDDING__ENDPOINT: "http://${EMBEDDING_ENDPOINT:-embedding-model}:8080/v1"
+      # 029: authenticate callers against the idp-infra Keycloak (one
+      # realm per tenant). Set KEYCLOAK_BASE_URL in .env for your IdP.
+      KB_KEYCLOAK__ENABLED: "${KEYCLOAK_ENABLED:-true}"
+      KB_KEYCLOAK__BASE_URL: "${KEYCLOAK_BASE_URL:-https://idp.eywalink.org/auth}"
+      KB_NEO4J__TENANT_CHANNELS: '{"install":["*"],"keyva":["keyva*","fs"],"personal-kb":["fs","personal"]}'
     volumes:
       - digital-twins-state:/data
     depends_on:

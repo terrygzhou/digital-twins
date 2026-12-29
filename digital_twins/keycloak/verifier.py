@@ -69,7 +69,9 @@ def _jwk_client(base_url: str, realm_slug: str, *, force_refresh: bool = False):
         return entry[1]
     client = PyJWKClient(
         f"{issuer}/protocol/openid-connect/certs",
-        cache_keys=False)
+        cache_keys=False,
+        # The IdP edge rejects the default Python-urllib UA (403).
+        headers={"User-Agent": "digital-twins/1.1.0"})
     _JWKS_CACHE[issuer] = (time.monotonic(), client)
     return client
 
@@ -125,7 +127,9 @@ def verify_token(cfg, db, token: str, *, audience: str, surface: str,
         payload = jwt.decode(
             token, signing_key.key, algorithms=["RS256"], audience=audience,
             issuer=iss, leeway=_leeway(cfg),
-            options={"require": ["exp", "iat", "nbf", "sub", "iss", "aud", "email"]},
+            # nbf is not emitted by Keycloak access tokens by default;
+            # exp/iat/sub/iss/aud/email are the hard claims.
+            options={"require": ["exp", "iat", "sub", "iss", "aud", "email"]},
         )
     except jwt.PyJWTError as exc:
         raise InvalidToken(str(exc)) from exc

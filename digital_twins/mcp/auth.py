@@ -17,9 +17,9 @@ Return contract (025 T010: a 3-tuple so the MCP executor can resolve
 the caller's role via ``accounts.get_role`` AND thread the tenant id
 into the store-resolution seam without a second query):
 
-* ``(True, 1, <email>)`` — credential accepted for the install tenant:
-  a personal token, or a session token (tenant 1, the account's email —
-  v1 is install-tenant-only for accounts).
+* ``(True, <tenant_id>, <email>)`` — a personal or session token,
+  scoped to its account's tenant (029: accounts are unique per
+  ``(tenant_id, email)``).
 * ``(True, <tenant_id>, None)`` — per-tenant service token accepted; the
   issuing tenant's id (``int``) with ``account_email`` None.  The tenant
   row must exist and not be suspended; cross-tenant presentation is
@@ -58,10 +58,10 @@ def mcp_authenticator(db, service_account_email: str = "system", cfg=None):
     session token). The return is a 3-tuple:
 
     * ``ok`` — the credential was accepted.
-    * ``tenant_id`` — the tenant the caller is scoped to: the install
-      tenant (``1``) for personal tokens / session tokens (v1 is
-      install-tenant-only for accounts), or the issuing tenant's id for a
-      per-tenant service token; ``None`` on a denial.
+    * ``tenant_id`` — the tenant the caller is scoped to: the account's
+      tenant for personal / session tokens, the issuing tenant's id for
+      a per-tenant service token, or the Keycloak realm's tenant;
+      ``None`` on a denial.
     * ``account_email`` — the resolved account email (the account's
       email on a personal/session success, ``None`` for a per-tenant
       service token — a service token mints no account) or the short
@@ -106,23 +106,27 @@ def mcp_authenticator(db, service_account_email: str = "system", cfg=None):
             return (True, tenant_id, None)
 
         # 2) personal token (003 verify_personal_token) → its account
-        #    email, scoped to the install tenant (id 1).
+        #    email, scoped to that account's tenant (029: accounts are
+        #    unique per (tenant_id, email); Keycloak-seeded users live
+        #    on their own tenant, not the install tenant).
         email = _auth.verify_personal_token(db, token)
         if email is not None:
             # Fail closed: the credential is known (the token row is
             # live) but if its account no longer exists, deny with a
             # reason.
-            if _accounts.get_role(db, email) is None:
+            tenant_id = _accounts.account_tenant_id(db, email)
+            if tenant_id is None:
                 return (False, None, "account no longer exists")
-            return (True, 1, email)
+            return (True, tenant_id, email)
 
         # 3) session token (003 verify_session, TTL + revoked) → its
-        #    account email, scoped to the install tenant (id 1).
+        #    account email, scoped to that account's tenant (as above).
         email = _auth.verify_session(db, token)
         if email is not None:
-            if _accounts.get_role(db, email) is None:
+            tenant_id = _accounts.account_tenant_id(db, email)
+            if tenant_id is None:
                 return (False, None, "account no longer exists")
-            return (True, 1, email)
+            return (True, tenant_id, email)
 
         # 4) Keycloak access token (EYWA-425, only when enabled).
         #    A present-but-dead token fails closed (no fall-through).

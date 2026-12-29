@@ -942,10 +942,11 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         #    the resolved id to its ``(qdrant_collection, neo4j_database)``
         #    pair — the same single helper the MCP transport uses.
         with self.server._db_lock:
-            acct_row = self.server.db.execute(
-                "SELECT tenant_id FROM accounts WHERE email=?",
-                (caller_email,)).fetchone()
-            acct_tenant_id = acct_row[0] if acct_row else None
+            # Email-keyed sessions can match accounts in several tenants
+            # (029: unique per (tenant_id, email)); prefer the
+            # Keycloak-mirrored row, else the lowest tenant id.
+            acct_tenant_id = _accounts_mod.account_tenant_id(
+                self.server.db, caller_email)
             role = _accounts_mod.get_role(self.server.db, caller_email)
         is_admin = role == "admin"
         params = urllib.parse.parse_qs(query)
@@ -1256,11 +1257,10 @@ class _WebAppHandler(BaseHTTPRequestHandler):
             if isolation_configured(merged_cfg) and db is not None:
                 from ..tenant_service import resolve_channel_scope
                 with self.server._db_lock:
-                    acct = db.execute(
-                        "SELECT tenant_id FROM accounts WHERE email=?",
-                        (caller_email,)).fetchone()
+                    acct_tenant = _accounts_mod.account_tenant_id(
+                        db, caller_email)
                 scope = resolve_channel_scope(
-                    db, acct[0] if acct else 1, merged_cfg,
+                    db, acct_tenant if acct_tenant is not None else 1, merged_cfg,
                     channels=list((merged_cfg or {}).get(
                         "sources", {}).keys()))
                 channel_scope = scope
@@ -1434,10 +1434,8 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         # tenant collection.
         import types as _types
         with self.server._db_lock:
-            acct_row = self.server.db.execute(
-                "SELECT tenant_id FROM accounts WHERE email=?",
-                (caller_email,)).fetchone()
-            acct_tenant_id = acct_row[0] if acct_row else None
+            acct_tenant_id = _accounts_mod.account_tenant_id(
+                self.server.db, caller_email)
             role = _accounts_mod.get_role(self.server.db, caller_email)
         is_admin = role == "admin"
         params = urllib.parse.parse_qs(query_string) if isinstance(query_string, str) else {}

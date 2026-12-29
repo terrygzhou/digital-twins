@@ -183,6 +183,28 @@ def get_role(db, email: str) -> str | None:
     return row[0] if row else None
 
 
+def account_tenant_id(db, email: str) -> int | None:
+    """The tenant an email-keyed credential belongs to, or ``None``.
+
+    Personal tokens and sessions are keyed by email alone, but since
+    029 accounts are unique per ``(tenant_id, email)`` — the same email
+    may exist in two tenants.  A single row resolves directly; with
+    several, prefer the Keycloak-mirrored row (``external_realm`` set —
+    the one a Keycloak sign-in created), else the lowest tenant id.
+    """
+    rows = db.execute(
+        "SELECT tenant_id, external_realm FROM accounts WHERE email=?"
+        " ORDER BY tenant_id", (email,)).fetchall()
+    if not rows:
+        return None
+    if len(rows) == 1:
+        return rows[0][0]
+    mirrored = [r for r in rows if r[1]]
+    if len(mirrored) == 1:
+        return mirrored[0][0]
+    return rows[0][0]
+
+
 def set_role(db, email: str, role: str) -> None:
     """Change an account's role. Refused (``LastAdminError``) when the
     account is the last admin and ``role != 'admin'`` (SC-002).
