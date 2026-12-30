@@ -139,6 +139,24 @@ def test_unknown_role_is_reader_equivalent(legacy_role: str) -> None:
             guard(legacy_role, cap)
 
 
+def test_tenant_admin_can_trigger_run() -> None:
+    """Per-tenant service tokens (EYWA-406) resolve to 'tenant-admin':
+    must pass the kb_ingest_folder trigger_run gate, but not manage
+    global/accounts (scheduler caps, not admin caps)."""
+    guard("tenant-admin", "trigger_run")
+    guard("tenant-admin", "schedule_crud")
+    guard("tenant-admin", "query_status")
+    for cap in ("write_global_config", "manage_accounts", "manage_all_user_config"):
+        with pytest.raises(RoleDenied):
+            guard("tenant-admin", cap)
+
+
+def test_install_admin_has_all_caps() -> None:
+    """Tenant-1 service tokens resolve to 'install-admin': full admin caps."""
+    for cap in ALL_CAPABILITIES:
+        guard("install-admin", cap)
+
+
 # ---------------------------------------------------------------------------
 # Test 4: RoleDenied is a named exception
 # ---------------------------------------------------------------------------
