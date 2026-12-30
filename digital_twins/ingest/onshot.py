@@ -92,7 +92,7 @@ def _extract_pdf_text(path: Path) -> str:
     chars = [c for c in text if not c.isspace()]
     non_ascii = (sum(1 for c in chars if ord(c) > 127) / len(chars)
                  if chars else 0.0)
-    suspicious = bool(chars) and non_ascii > 0.25 and _cjk_fraction(text) < 0.35
+    suspicious = bool(chars) and non_ascii > 0.15 and _cjk_fraction(text) < 0.35
     if suspicious or not text.strip():
         ocr = _ocr_pdf_text(path)
         if ocr.strip():
