@@ -14,6 +14,12 @@ LABEL org.opencontainers.image.revision="${GIT_SHA}" \
       org.opencontainers.image.title="digital-twins" \
       org.opencontainers.image.description="digital-twins knowledge ingestion package"
 
+# OCR fallback for uploaded PDFs (ingest/onshot.py): tesseract with
+# Chinese + English data for fonts lacking a ToUnicode CMap.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
+
 # Install build dependencies for any compiled wheels, then remove them.
 RUN pip install --no-cache-dir --upgrade pip
 
