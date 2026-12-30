@@ -25,7 +25,7 @@
 
 **Expected result:** Search first; exactly three tabs for a non-admin; Search, Ingest, and Audit are separate sections.
 
-**Evidence:** `tests/e2e/test_tabs.spec.ts` — `non-admin sees search first at mobile viewport`; plus the admin variant `admin sees four tabs, search first`.
+**Evidence:** `tests/e2e/test_tabs.py` — `non-admin sees search first at mobile viewport`; plus the admin variant `admin sees four tabs, search first`.
 
 **Status:** Not run
 
@@ -73,7 +73,7 @@
 
 **Expected result:** Lazy load on first Admin entry; no Admin-only endpoint fetched from Search.
 
-**Evidence:** `tests/e2e/test_tabs.spec.ts` — `admin entry loads admin data once, search entry loads none`.
+**Evidence:** `tests/e2e/test_tabs.py` — `admin entry loads admin data once, search entry loads none`.
 
 **Status:** Not run
 
@@ -97,7 +97,7 @@
 
 **Expected result:** Zero duplicate endpoint fetches per view entry.
 
-**Evidence:** `tests/e2e/test_tabs.spec.ts` — `no duplicate fetches per view entry`; `grep` guard: one `loadChannels()` call site in `index.html`.
+**Evidence:** `tests/e2e/test_tabs.py` — `no duplicate fetches per view entry`; `grep` guard: one `loadChannels()` call site in `index.html`.
 
 **Status:** Not run
 
@@ -147,7 +147,7 @@
 
 **Expected result:** Create/suspend/delete reflected without reload; inline error on bad create; suspended user refused.
 
-**Evidence:** `tests/e2e/test_tenants.spec.ts` — `create suspend delete flow`; backend: `tests/unit/test_web_tenant.py` — `test_tenant_create_admin`, `test_tenant_suspend_admin`, `test_tenant_delete_admin` (existing).
+**Evidence:** `tests/e2e/test_tenants.py` — `create suspend delete flow`; backend: `tests/unit/test_web_tenant.py` — `test_tenant_create_admin`, `test_tenant_suspend_admin`, `test_tenant_delete_admin` (existing).
 
 **Status:** Not run
 
@@ -171,7 +171,7 @@
 
 **Expected result:** Dismiss = no change; confirm = tenant deleted and listed as `deleted`.
 
-**Evidence:** `tests/e2e/test_tenants.spec.ts` — `delete confirmation dismiss and confirm`.
+**Evidence:** `tests/e2e/test_tenants.py` — `delete confirmation dismiss and confirm`.
 
 **Status:** Not run
 
@@ -245,7 +245,7 @@
 
 **Expected result:** CRUD + run-now all without reload; run visible in `GET /api/audit/recent`.
 
-**Evidence:** `tests/e2e/test_schedules.spec.ts` — `create run update delete flow`; backend: `tests/unit/test_web_schedules.py` — `test_create_run_update_delete`.
+**Evidence:** `tests/e2e/test_schedules.py` — `create run update delete flow`; backend: `tests/unit/test_web_schedules.py` — `test_create_run_update_delete`.
 
 **Status:** Not run
 
@@ -269,7 +269,7 @@
 
 **Expected result:** Inline validation error; schedule list unchanged.
 
-**Evidence:** `tests/e2e/test_schedules.spec.ts` — `invalid timing inline`; backend: `tests/unit/test_web_schedules.py` — `test_create_invalid_param`, `test_create_invalid_fire_time`.
+**Evidence:** `tests/e2e/test_schedules.py` — `invalid timing inline`; backend: `tests/unit/test_web_schedules.py` — `test_create_invalid_param`, `test_create_invalid_fire_time`.
 
 **Status:** Not run
 
@@ -293,7 +293,7 @@
 
 **Expected result:** Preset list = `preset_values()` order; filled values validate.
 
-**Evidence:** `tests/unit/test_web_schedules.py` — `test_presets_endpoint`; `tests/e2e/test_schedules.spec.ts` — `preset fills valid timing`.
+**Evidence:** `tests/unit/test_web_schedules.py` — `test_presets_endpoint`; `tests/e2e/test_schedules.py` — `preset fills valid timing`.
 
 **Status:** Not run
 
@@ -367,7 +367,7 @@
 
 **Expected result:** Empty state with a working Trigger ingest action.
 
-**Evidence:** `tests/e2e/test_run_history.spec.ts` — `empty history offers trigger ingest`.
+**Evidence:** `tests/e2e/test_run_history.py` — `empty history offers trigger ingest`.
 
 **Status:** Not run
 
@@ -391,7 +391,7 @@
 
 **Expected result:** Window size controllable in-view.
 
-**Evidence:** `tests/integration/test_web_audit_ui.py` — `limit control refetches`.
+**Evidence:** `tests/integration/test_web_audit_ui.py` — `limit control refetches`; `tests/e2e/test_run_history.py` — `test_limit_control_refetches_in_view`.
 
 **Status:** Not run
 
@@ -441,7 +441,7 @@
 
 **Expected result:** Count displayed; limit change preserves query + filters.
 
-**Evidence:** `tests/e2e/test_search.spec.ts` — `count and limit control preserve query`.
+**Evidence:** `tests/e2e/test_search.py` — `count and limit control preserve query`.
 
 **Status:** Not run
 
@@ -489,7 +489,7 @@
 
 **Expected result:** Source filter available to all readers; tenant filter admin-only.
 
-**Evidence:** `tests/e2e/test_search.spec.ts` — `reader source filter, no tenant filter`.
+**Evidence:** `tests/e2e/test_search.py` — `reader source filter, no tenant filter`.
 
 **Status:** Not run
 
@@ -525,7 +525,7 @@
 
 **Traces to:** FR-16 (US-6), AC-16.1, AC-16.2
 
-**Type:** integration
+**Type:** e2e
 
 **Priority:** Should
 
@@ -539,7 +539,7 @@
 
 **Expected result:** Transcript visible in order; captured prompt includes "Prior conversation:" block.
 
-**Evidence:** `tests/unit/test_web_app_chat.py` — `test_chat_history_in_prompt`; Playwright `chat follow-up keeps transcript`.
+**Evidence:** `tests/unit/test_web_app_chat.py` — `test_chat_history_in_prompt`; `tests/e2e/test_chat.py` — `test_chat_followup_keeps_transcript_and_context`.
 
 **Status:** Not run
 
@@ -587,7 +587,7 @@
 
 **Expected result:** Transcript cleared on sign-out; no storage.
 
-**Evidence:** `tests/e2e/test_chat.spec.ts` — `transcript cleared on sign out`.
+**Evidence:** `tests/e2e/test_chat.py` — `transcript cleared on sign out`.
 
 **Status:** Not run
 
@@ -613,7 +613,7 @@
 
 **Expected result:** Visible labels everywhere; account fields conditional on source type.
 
-**Evidence:** `tests/e2e/test_forms.spec.ts` — `visible labels at mobile and desktop`; `tests/integration/test_web_a11y_remediation.py` — label assertions (existing pattern).
+**Evidence:** `tests/e2e/test_forms.py` — `visible labels at mobile and desktop`; `tests/integration/test_web_a11y_remediation.py` — label assertions (existing pattern).
 
 **Status:** Not run
 
@@ -637,7 +637,7 @@
 
 **Expected result:** One request; busy state until settle; re-enabled on success and error.
 
-**Evidence:** `tests/e2e/test_forms.spec.ts` — `double activate sends one request`; `tests/integration/test_web_tabs.py` — `busy guard disables action`.
+**Evidence:** `tests/e2e/test_forms.py` — `double activate sends one request`; `tests/integration/test_web_tabs.py` — `busy guard disables action`.
 
 **Status:** Not run
 
@@ -661,7 +661,7 @@
 
 **Expected result:** Toggle flow, hint, inline validation, show/hide, central 401 → sign-in, indicator visible.
 
-**Evidence:** `tests/e2e/test_auth.spec.ts` — `signup toggle, validation, 401 returns to sign in`; `tests/unit/test_web_app_auth.py` (existing).
+**Evidence:** `tests/e2e/test_auth.py` — `signup toggle, validation, 401 returns to sign in`; `tests/unit/test_web_app_auth.py` (existing).
 
 **Status:** Not run
 
@@ -708,10 +708,14 @@
 1. Given a keyboard user pressing Tab from the top
 2. When the skip link is activated and Tab continues through the view
 3. Then the skip link lands on the `#main` landmark in both views, and every button and link shows a visible focus ring
+4. When Arrow/Home/End keys are used on the tablist
+5. Then arrows move and activate tabs, Home/End jump to first/last tab, roving `tabindex` keeps only the selected tab in Tab order, and each panel is labelled by its tab (`role="tabpanel"`, `aria-labelledby`)
+6. When axe-core runs at 1440×900 and 390×844
+7. Then text contrast is ≥ 4.5:1, non-text/focus-indicator contrast ≥ 3:1, and interactive targets are ≥ 24×24 px (≥ 44×44 px for tabs, show/hide-password, and row actions)
 
-**Expected result:** Skip link lands on `#main` in auth and signed-in views; `:focus-visible` ring on buttons/links.
+**Expected result:** Skip link lands on `#main` in auth and signed-in views; `:focus-visible` ring on buttons/links; APG tablist keyboard pattern; WCAG 2.2 AA contrast and target sizes.
 
-**Evidence:** `tests/e2e/test_a11y.spec.ts` — `skip link and focus ring`; `tests/integration/test_web_a11y_remediation.py` — `test_fr006_focus_visible_primary` (existing, extended to buttons/links).
+**Evidence:** `tests/e2e/test_a11y.py` — `skip link and focus ring`, `test_tablist_arrow_keys_home_end_roving_tabindex`, `test_contrast_and_touch_targets`; `tests/integration/test_web_a11y_remediation.py` — `test_fr006_focus_visible_primary` (existing, extended to buttons/links).
 
 **Status:** Not run
 
@@ -721,11 +725,11 @@
 
 **Traces to:** FR-22 (US-8), AC-22.1
 
-**Type:** inspection
+**Type:** e2e
 
 **Priority:** Must
 
-**Preconditions:** A failed service probe, a suspended tenant, a disabled schedule rendered.
+**Preconditions:** A failed service probe, a suspended tenant, a disabled schedule rendered at 1440×900 and 390×844.
 
 **Steps (Given / When / Then):**
 
@@ -735,7 +739,7 @@
 
 **Expected result:** Probe, dashboard, schedule, and tenant states all readable in text.
 
-**Evidence:** Inspection record in the verify comment; source assertions in `tests/integration/test_web_a11y_remediation.py`.
+**Evidence:** `tests/e2e/test_a11y.py` — `test_status_text_not_colour_at_desktop_and_mobile` (1440×900 and 390×844); inspection record in the verify comment; source assertions in `tests/integration/test_web_a11y_remediation.py`.
 
 **Status:** Not run
 
@@ -759,6 +763,6 @@
 
 **Expected result:** Search first; single-column stacked forms at 390px.
 
-**Evidence:** `tests/e2e/test_a11y.spec.ts` — `mobile primary first, forms stack`.
+**Evidence:** `tests/e2e/test_a11y.py` — `mobile primary first, forms stack`.
 
 **Status:** Not run
