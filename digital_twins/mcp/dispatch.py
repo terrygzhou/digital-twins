@@ -301,7 +301,8 @@ def _resolve_qdrant_factory(config, collection: str = ""):
                 "qdrant.url is not set — run setup or set KB_QDRANT__URL")
         from qdrant_client import QdrantClient
         return QdrantClient(
-            url=url, api_key=get(config, "qdrant.api_key") or None)
+            url=url, api_key=get(config, "qdrant.api_key") or None,
+            timeout=120)
 
     return factory
 
@@ -801,7 +802,7 @@ def _resolve_qdrant_client(config) -> "QdrantClient":
         if client is None:
             try:
                 from qdrant_client import QdrantClient
-                client = QdrantClient(url=url, api_key=key[1])
+                client = QdrantClient(url=url, api_key=key[1], timeout=120)
             except Exception:  # construction/transport failure
                 # FR-004 secret hygiene: never echo the exception text into
                 # the QdrantUnavailable message — a failing constructor can
