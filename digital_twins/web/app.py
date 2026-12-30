@@ -1668,8 +1668,10 @@ class _WebAppHandler(BaseHTTPRequestHandler):
                 content = entry.get("content")
                 if not isinstance(content, str) or not content.strip():
                     continue
+                if len(content.strip()) > 4000:
+                    continue
                 label = "User" if entry["role"] == "user" else "Assistant"
-                history_lines.append(f"{label}: {content.strip()[:4000]}")
+                history_lines.append(f"{label}: {content.strip()}")
         history_block = (
             "Prior conversation:\n" + "\n".join(history_lines) + "\n\n"
             if history_lines else "")
