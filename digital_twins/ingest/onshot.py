@@ -32,8 +32,54 @@ _IMAGE_MIME = {
 }
 
 
+def _cjk_fraction(text: str) -> float:
+    chars = [c for c in text if not c.isspace()]
+    if not chars:
+        return 0.0
+    return sum(1 for c in chars if "\u4e00" <= c <= "\u9fff") / len(chars)
+
+
+def _ocr_pdf_text(path: Path) -> str:
+    """Render pages with PyMuPDF and OCR them (tesseract chi_sim+eng).
+
+    Needed for Chinese PDFs whose fonts lack a ToUnicode CMap: the
+    text layer exists but maps to wrong glyphs, so pypdf yields
+    pseudo-CJK garbage.  No-op when fitz/tesseract are unavailable.
+    """
+    import shutil
+    import subprocess
+
+    if not shutil.which("tesseract"):
+        return ""
+    try:
+        import fitz
+    except ImportError:
+        return ""
+    parts = []
+    with fitz.open(str(path)) as doc:
+        for page in doc:
+            try:
+                pix = page.get_pixmap(dpi=200)
+                out = subprocess.run(
+                    ["tesseract", "stdin", "stdout", "-l", "chi_sim+eng"],
+                    input=pix.tobytes("png"),
+                    capture_output=True, timeout=120,
+                )
+            except Exception:
+                continue
+            parts.append(out.stdout.decode("utf-8", "replace"))
+    return "\n".join(parts)
+
+
 def _extract_pdf_text(path: Path) -> str:
-    """Real text layer via pypdf (scanned pages yield little/nothing)."""
+    """Real text layer via pypdf, with an OCR fallback.
+
+    Some Chinese PDFs have a text layer whose font encoding maps
+    glyphs to wrong codepoints (no ToUnicode CMap): the extracted
+    text is mostly non-ASCII yet rarely real CJK.  When that
+    signature shows up, OCR the pages instead.  Scanned pages yield
+    little/no text layer and fall through to OCR too.
+    """
     from pypdf import PdfReader
 
     parts = []
@@ -42,7 +88,16 @@ def _extract_pdf_text(path: Path) -> str:
             parts.append(page.extract_text() or "")
         except Exception:
             continue
-    return "\n".join(parts)
+    text = "\n".join(parts)
+    chars = [c for c in text if not c.isspace()]
+    non_ascii = (sum(1 for c in chars if ord(c) > 127) / len(chars)
+                 if chars else 0.0)
+    suspicious = bool(chars) and non_ascii > 0.25 and _cjk_fraction(text) < 0.35
+    if suspicious or not text.strip():
+        ocr = _ocr_pdf_text(path)
+        if ocr.strip():
+            return ocr
+    return text
 
 
 def _xml_text_parts(path: Path, members: list[str], tag: str) -> str:
