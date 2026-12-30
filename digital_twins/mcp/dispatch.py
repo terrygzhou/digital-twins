@@ -432,6 +432,17 @@ def _stamp_agent_kind(db, run_id: str, agent_kind: str) -> None:
     db.commit()
 
 
+def _caller_label(ctx: MCPContext) -> str:
+    """Stable non-empty label for ``scheduled_by`` / ``owner``.
+
+    Account callers use their email. Per-tenant service tokens mint no
+    account (``caller_email is None``), so fall back to
+    ``tenant-<id>`` — ``audit_runs.scheduled_by`` is NOT NULL, and a
+    None here used to crash every service-token run at audit insert.
+    """
+    return ctx.caller_email or f"tenant-{getattr(ctx, 'caller_tenant_id', None) or 1}"
+
+
 def _kb_schedule_run_body(ctx: MCPContext, args: dict) -> dict:
     """Trigger a pipeline run for the target schedule (research D4).
 
@@ -500,7 +511,7 @@ def _kb_schedule_run_body(ctx: MCPContext, args: dict) -> dict:
             merged, ctx.db, qdrant, embedder,
             source_names=[source],
             trigger="mcp",
-            scheduled_by=ctx.caller_email,
+            scheduled_by=_caller_label(ctx),
             owner=owner,
             channel_scope=channel_scope,
         )
@@ -1451,8 +1462,8 @@ def _kb_ingest_body(ctx: MCPContext, args: dict) -> dict:
             merged_cfg, ctx.db, qdrant_factory, embedder, neo4j_driver,
             source_names=source_names,
             trigger="mcp",
-            scheduled_by=ctx.caller_email,
-            owner=ctx.caller_email,
+            scheduled_by=_caller_label(ctx),
+            owner=_caller_label(ctx),
             channel_scope=channel_scope,
         )
     except _pipeline_mod.PrerequisiteError as exc:
@@ -1646,8 +1657,8 @@ def _kb_ingest_folder_body(ctx: MCPContext, args: dict) -> dict:
             merged_cfg, ctx.db, qdrant_factory, embedder, neo4j_driver,
             source_names=[source_name],
             trigger="mcp",
-            scheduled_by=ctx.caller_email,
-            owner=ctx.caller_email,
+            scheduled_by=_caller_label(ctx),
+            owner=_caller_label(ctx),
             injected_sources={source_name: source},
             channel_scope=channel_scope,
         )

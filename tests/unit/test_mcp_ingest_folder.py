@@ -144,6 +144,31 @@ def test_happy_path_injects_one_shot_source(tmp_path, monkeypatch):
     assert captured["owner"] == "alice@example.com"
 
 
+def test_service_token_caller_label_is_tenant_id(tmp_path, monkeypatch):
+    """Per-tenant service tokens have no account email: scheduled_by /
+    owner must fall back to 'tenant-<id>' (audit_runs.scheduled_by is
+    NOT NULL — a None here used to crash every service-token run)."""
+    folder = _make_folder(tmp_path)
+    captured = {}
+
+    def fake_run_pipeline(cfg, db, qdrant, embedder=None, neo4j=None,
+                          source_names=None, max_items=None, dry_run=False,
+                          trigger="manual", scheduled_by="system",
+                          owner=None, injected_sources=None,
+                          channel_scope=None):
+        captured["scheduled_by"] = scheduled_by
+        captured["owner"] = owner
+        return _run_summary()
+
+    monkeypatch.setattr(dispatch, "run_pipeline", fake_run_pipeline)
+    ctx = _ctx({"sources": {}}, role="tenant-admin", email=None)
+    ctx.caller_tenant_id = 42
+    out = dispatch.dispatch(ctx, "kb_ingest_folder", {"path": str(folder)})
+    assert out["ok"] is True
+    assert captured["scheduled_by"] == "tenant-42"
+    assert captured["owner"] == "tenant-42"
+
+
 def test_defaults_source_folder_and_recursive(tmp_path, monkeypatch):
     folder = _make_folder(tmp_path)
     captured = {}

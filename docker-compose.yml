@@ -145,6 +145,10 @@ services:
       KB_NEO4J__TENANT_CHANNELS: '{"install":["*"],"keyva":["keyva*","fs"],"personal-kb":["fs","personal"]}'
     volumes:
       - digital-twins-state:/data
+      # EYWA-400 T5/G-1: shared staging root, identical in-container path
+      # (/staging) in keyva-webapp and digital-twins — kb_ingest_folder
+      # dispatches staged upload paths that must resolve in both.
+      - ${STAGING_HOST_PATH:-/home/terry/keyva-staging}:/staging:ro
     depends_on:
       qdrant:
         condition: service_healthy
