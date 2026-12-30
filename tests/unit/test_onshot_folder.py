@@ -88,6 +88,55 @@ def test_read_ignores_since_cursor(tmp_path):
     assert item.key == "old.txt"
 
 
+def test_pdf_text_layer_extracted_not_raw_bytes(tmp_path):
+    """A PDF must yield its text layer, not raw stream bytes."""
+    import io
+
+    import pytest
+    pytest.importorskip("reportlab")
+    pytest.importorskip("pypdf")
+
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(10, 100, "relief valve manual")
+    c.save()
+    (tmp_path / "manual.pdf").write_bytes(buf.getvalue())
+
+    src = OneShotFolderSource(tmp_path, source_name="keyva-upload")
+    (item,) = list(src.read(since=None))
+    assert "relief valve manual" in item.content
+    assert "%PDF" not in item.content
+
+
+def test_docx_text_extracted(tmp_path):
+    """OOXML bodies are pulled via stdlib zip/XML, not read as bytes."""
+    import zipfile
+
+    doc_xml = (
+        '<?xml version="1.0"?><w:document xmlns:w="urn:x">'
+        "<w:body><w:p><w:r><w:t>power sample catalogue</w:t>"
+        "</w:r></w:p></w:body></w:document>"
+    )
+    with zipfile.ZipFile(tmp_path / "sample.docx", "w") as zf:
+        zf.writestr("word/document.xml", doc_xml)
+
+    src = OneShotFolderSource(tmp_path, source_name="keyva-upload")
+    (item,) = list(src.read(since=None))
+    assert "power sample catalogue" in item.content
+
+
+def test_image_yields_bytes_with_mime(tmp_path):
+    (tmp_path / "scan.png").write_bytes(b"\x89PNG fake")
+
+    src = OneShotFolderSource(tmp_path, source_name="keyva-upload")
+    (item,) = list(src.read(since=None))
+    assert item.content == b"\x89PNG fake"
+    assert item.metadata["is_image"] is True
+    assert item.metadata["mime"] == "image/png"
+
+
 def test_source_name_defaults_to_folder(tmp_path):
     (tmp_path / "f.txt").write_text("f", encoding="utf-8")
 
