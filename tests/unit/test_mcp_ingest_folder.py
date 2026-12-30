@@ -169,6 +169,43 @@ def test_service_token_caller_label_is_tenant_id(tmp_path, monkeypatch):
     assert captured["owner"] == "tenant-42"
 
 
+def test_tenant_collection_bound_into_pipeline_config(tmp_path, monkeypatch):
+    """026 tenant-store binding: the pipeline names its collection via
+    qdrant_collection(cfg), so the body must inject the caller's
+    tenant_stores[0] into merged_cfg — otherwise keyva uploads land
+    in the legacy shared collection instead of kb-keyva."""
+    import pathlib, tempfile
+    from digital_twins.state.db import connect
+    from digital_twins.state.migrations import migrate
+    from digital_twins import tenant_service
+    from digital_twins.mcp.registry import MCPContext
+
+    folder = _make_folder(tmp_path)
+    captured = {}
+
+    def fake_run_pipeline(cfg, db, qdrant, embedder=None, neo4j=None,
+                          source_names=None, max_items=None, dry_run=False,
+                          trigger="manual", scheduled_by="system",
+                          owner=None, injected_sources=None,
+                          channel_scope=None):
+        captured["collection"] = (cfg.get("qdrant") or {}).get("collection")
+        return _run_summary()
+
+    monkeypatch.setattr(dispatch, "run_pipeline", fake_run_pipeline)
+    with tempfile.TemporaryDirectory() as td:
+        conn = connect(pathlib.Path(td))
+        migrate(conn)
+        tid = tenant_service.provision_tenant(conn, "keyva", name="Keyva")
+        ctx = MCPContext(db=conn, caller_email=None,
+                         caller_role="tenant-admin",
+                         caller_tenant_id=tid, config={"sources": {}})
+        out = dispatch.dispatch(ctx, "kb_ingest_folder",
+                                {"path": str(folder)})
+        assert out["ok"] is True
+        assert captured["collection"] == "kb-keyva"
+        conn.close()
+
+
 def test_defaults_source_folder_and_recursive(tmp_path, monkeypatch):
     folder = _make_folder(tmp_path)
     captured = {}

@@ -438,6 +438,21 @@ def _stamp_agent_kind(db, run_id: str, agent_kind: str) -> None:
     db.commit()
 
 
+def _bind_tenant_collection(merged_cfg: dict, ctx: MCPContext) -> None:
+    """Route the pipeline's Qdrant writes to the caller's tenant store.
+
+    The pipeline names its collection via ``qdrant_collection(cfg)``,
+    not via the client's constructor default, so the 026 factory
+    binding alone never moved per-tenant ingest out of the legacy
+    shared collection.  Point ``qdrant.collection`` at
+    ``ctx.tenant_stores[0]`` when the gate resolved a non-empty one;
+    the install tenant carries ``""`` and keeps the cfg default.
+    """
+    stores = getattr(ctx, "tenant_stores", None)
+    if stores and stores[0]:
+        merged_cfg.setdefault("qdrant", {})["collection"] = stores[0]
+
+
 def _caller_label(ctx: MCPContext) -> str:
     """Stable non-empty label for ``scheduled_by`` / ``owner``.
 
@@ -506,6 +521,7 @@ def _kb_schedule_run_body(ctx: MCPContext, args: dict) -> dict:
     qdrant = _resolve_qdrant_factory(config)
     embedder = _resolve_embedder(config)
     merged = merge_user_config(config, ctx.db, owner, source=source)
+    _bind_tenant_collection(merged, ctx)
 
     # 025 T5 (EYWA-110): tenant-scoped graph writes — resolve the
     # caller's tenant channel scope (None = no isolation posture;
@@ -1440,9 +1456,10 @@ def _kb_ingest_body(ctx: MCPContext, args: dict) -> dict:
 
     # 5. Resolve the qdrant factory + embedder (the same lazy,
     #    monkeypatchable helpers the 004 kb_schedule_run body uses).
-    # 026 tenant-store binding: pass the tenant collection resolved by
-    # the gate so that per-tenant ingest lands in kb-<slug>.  The
-    # install tenant carries "" (legacy shared collection).
+    # 026 tenant-store binding: route the pipeline's Qdrant writes to
+    # the caller's tenant collection (the install tenant carries ""
+    # and keeps the cfg default).
+    _bind_tenant_collection(merged_cfg, ctx)
     qdrant_factory = _resolve_qdrant_factory(
         merged_cfg, ctx.tenant_stores[0])
     embedder = _resolve_embedder(merged_cfg)
@@ -1636,8 +1653,10 @@ def _kb_ingest_folder_body(ctx: MCPContext, args: dict) -> dict:
 
     # 5. Resolve the qdrant factory + embedder + Neo4j driver (the
     #    same lazy, monkeypatchable helpers the 004/006 bodies use).
-    # 026 tenant-store binding: pass the tenant collection so that
-    # per-tenant folder ingest lands in kb-<slug>.
+    # 026 tenant-store binding: route the pipeline's Qdrant writes to
+    # the caller's tenant collection (the install tenant carries ""
+    # and keeps the cfg default).
+    _bind_tenant_collection(merged_cfg, ctx)
     qdrant_factory = _resolve_qdrant_factory(
         merged_cfg, ctx.tenant_stores[0])
     embedder = _resolve_embedder(merged_cfg)
