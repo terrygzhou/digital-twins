@@ -52,6 +52,13 @@ class OneShotFolderSource(Source):
         return []
 
     def read(self, since: str | None) -> Iterator[IngestItem]:
+        # NOTE: ``since`` is deliberately ignored.  The pipeline's
+        # cursor is a single global MAX(last_key) per source_name,
+        # shared across every one-shot folder; a fresh staging dir
+        # whose files were staged *before* a previous upload's file
+        # would otherwise be silently skipped (ts <= since).  The
+        # folder itself is the universe for this run — dedup is by
+        # chunk content-hash in the pipeline, before embedding.
         if self.recursive:
             paths = sorted(self.path.rglob("*"))
         else:
@@ -62,8 +69,6 @@ class OneShotFolderSource(Source):
             mtime = path.stat().st_mtime
             ts = datetime.fromtimestamp(mtime, timezone.utc).isoformat(
                 timespec="microseconds")
-            if since and ts <= since:
-                continue
             yield IngestItem(
                 key=str(path.relative_to(self.path)),
                 content=path.read_text(encoding="utf-8", errors="replace"),

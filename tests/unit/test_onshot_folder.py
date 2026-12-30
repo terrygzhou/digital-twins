@@ -75,6 +75,19 @@ def test_prerequisites_file_not_dir(tmp_path):
     assert len(src.prerequisites()) == 1
 
 
+def test_read_ignores_since_cursor(tmp_path):
+    """A one-shot folder is its own universe: a file staged before a
+    previous upload's file (older mtime than the shared source
+    cursor) must still be read — the pipeline dedups by chunk hash."""
+    (tmp_path / "old.txt").write_text("old content", encoding="utf-8")
+    # Backdate the file so its mtime precedes the supplied cursor.
+    os.utime(tmp_path / "old.txt", (1000000000, 1000000000))
+
+    src = OneShotFolderSource(tmp_path, source_name="keyva-upload")
+    (item,) = list(src.read(since="2026-12-30T03:51:24.630604+00:00"))
+    assert item.key == "old.txt"
+
+
 def test_source_name_defaults_to_folder(tmp_path):
     (tmp_path / "f.txt").write_text("f", encoding="utf-8")
 
