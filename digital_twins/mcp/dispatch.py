@@ -283,13 +283,12 @@ def _resolve_qdrant_factory(config, collection: str = ""):
     constructed after the prerequisite check passes.  Tests monkeypatch this
     to hand back an in-memory client.
 
-    ``collection`` (025 multi-tenant, task T2): when the caller passes a
-    resolved collection name, it is passed through as
-    ``collection_name=`` so that every per-tenant write path lands in the
-    tenant's ``kb-<slug>`` collection instead of the legacy global
-    (unnamed) collection.  An empty string (the install tenant) keeps the
-    legacy behavior — the constructor falls back to the configured or
-    default collection name.
+    ``collection`` (025 multi-tenant, task T2) is accepted for call-site
+    compatibility but no longer forwarded: qdrant-client >= 1.20 dropped
+    the constructor ``collection_name`` default (passing it raised
+    ``Client.__init__() got an unexpected keyword argument``), and the
+    pipeline always names its collection explicitly via
+    ``qdrant_collection(cfg)`` on every upsert / ensure call.
     """
     from ..config.schema import get
 
@@ -301,10 +300,8 @@ def _resolve_qdrant_factory(config, collection: str = ""):
             raise SchemaError(
                 "qdrant.url is not set — run setup or set KB_QDRANT__URL")
         from qdrant_client import QdrantClient
-        kwargs: dict = dict(url=url, api_key=get(config, "qdrant.api_key") or None)
-        if collection:
-            kwargs["collection_name"] = collection
-        return QdrantClient(**kwargs)
+        return QdrantClient(
+            url=url, api_key=get(config, "qdrant.api_key") or None)
 
     return factory
 
