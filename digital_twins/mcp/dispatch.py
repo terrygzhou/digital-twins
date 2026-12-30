@@ -306,7 +306,7 @@ def _resolve_qdrant_factory(config, collection: str = ""):
     return factory
 
 
-def _resolve_write_channel_scope(ctx, config) -> list | None:
+def _resolve_write_channel_scope(ctx, config, extra_channels=None) -> list | None:
     """Resolve the caller's tenant channel scope for graph WRITES.
 
     025 T5 (EYWA-110): the write-side counterpart of the read-path
@@ -317,12 +317,21 @@ def _resolve_write_channel_scope(ctx, config) -> list | None:
     rejects EVERY channel write (fail-closed — a provisioned tenant
     without a ``neo4j.tenant_channels`` entry must not write the
     shared Community graph at all).
+
+    ``extra_channels`` (one-shot folder ingest): a caller-chosen
+    ``source_name`` is not a config source, so glob patterns in
+    ``neo4j.tenant_channels`` (e.g. ``keyva*``) would never expand to
+    it.  Threading it through lets a matching tenant pattern admit
+    the upload channel while non-matching tenants stay fail-closed.
     """
     from ..guard import isolation_configured
     if not isolation_configured(config) or getattr(ctx, "db", None) is None:
         return None
     from ..tenant_service import resolve_channel_scope
     channels = list((config or {}).get("sources", {}).keys())
+    for ch in extra_channels or []:
+        if ch and ch not in channels:
+            channels.append(ch)
     return resolve_channel_scope(
         ctx.db, getattr(ctx, "caller_tenant_id", None) or 1,
         config, channels=channels)
@@ -1648,8 +1657,11 @@ def _kb_ingest_folder_body(ctx: MCPContext, args: dict) -> dict:
     # monkeypatch seam — tests patch dispatch.run_pipeline).
     try:
         # 025 T5 (EYWA-110): tenant-scoped graph writes (see
-        # _resolve_write_channel_scope).
-        channel_scope = _resolve_write_channel_scope(ctx, merged_cfg)
+        # _resolve_write_channel_scope).  The one-shot source_name is
+        # not a config source — offer it as an extra channel so a
+        # tenant glob (e.g. "keyva*") can admit it.
+        channel_scope = _resolve_write_channel_scope(
+            ctx, merged_cfg, extra_channels=[source_name])
         summary = run_pipeline(
             merged_cfg, ctx.db, qdrant_factory, embedder, neo4j_driver,
             source_names=[source_name],

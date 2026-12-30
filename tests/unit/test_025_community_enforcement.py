@@ -484,6 +484,43 @@ def test_resolve_write_channel_scope_dispatch():
             _Ctx(), {"sources": {}}) is None
         conn.close()
 
+
+def test_resolve_write_channel_scope_extra_channels_glob():
+    """One-shot folder ingest: a caller-chosen source_name is not a
+    config source, so tenant globs (e.g. "keyva*") only admit it when
+    the body threads it through as an extra channel."""
+    from digital_twins.mcp import dispatch as dispatch_mod
+    from digital_twins.state.db import connect
+    from digital_twins.state.migrations import migrate
+    import tempfile, pathlib
+
+    with tempfile.TemporaryDirectory() as td:
+        conn = connect(pathlib.Path(td))
+        migrate(conn)
+        from digital_twins import tenant_service
+        tid = tenant_service.provision_tenant(conn, "keyva", name="Keyva")
+
+        class _Ctx:
+            db = conn
+            caller_tenant_id = tid
+
+        config = {
+            "neo4j": {"tenant_channels": '{"keyva": ["keyva*", "fs"]}'},
+            "sources": {"fs": {}},
+        }
+        # Without the extra channel, "keyva-upload" is invisible to
+        # the glob and only the literal "fs" is in scope.
+        assert dispatch_mod._resolve_write_channel_scope(
+            _Ctx(), config) == ["fs"]
+        # With it, the glob admits the upload channel.
+        assert dispatch_mod._resolve_write_channel_scope(
+            _Ctx(), config, extra_channels=["keyva-upload"]) == [
+            "keyva-upload", "fs"]
+        # A non-matching name stays out (fail-closed).
+        assert dispatch_mod._resolve_write_channel_scope(
+            _Ctx(), config, extra_channels=["upload"]) == ["fs"]
+        conn.close()
+
 # ---------------------------------------------------------------------------
 # 7. dispatch read-path wiring: the guard is LIVE on kb_search expansion
 # ---------------------------------------------------------------------------
