@@ -442,8 +442,139 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         if path == "/api/tenants/delete" and method == "POST":
             self._handle_tenant_delete(caller_email)
             return
+        if path == "/api/schedules/presets" and method == "GET":
+            self._handle_schedule_presets(caller_email)
+            return
+        if path == "/api/schedules" and method == "GET":
+            self._handle_schedules_list(caller_email)
+            return
+        if path == "/api/schedules" and method == "POST":
+            self._handle_schedule_create(caller_email)
+            return
+        if path == "/api/schedules/update" and method == "POST":
+            self._handle_schedule_update(caller_email)
+            return
+        if path == "/api/schedules/delete" and method == "POST":
+            self._handle_schedule_delete(caller_email)
+            return
+        if path == "/api/schedules/run" and method == "POST":
+            self._handle_schedule_run(caller_email)
+            return
         del method, query, caller_email  # wired up by the later handler tasks
         self._send_json(404, {"error": "not_found", "path": path})
+
+    # --- /api/schedules/* handlers (EYWA-429 T1) -------------------------------
+
+    def _caller_role(self, caller_email: str):
+        with self.server._db_lock:
+            return _accounts_mod.get_role(self.server.db, caller_email) or "reader"
+
+    @staticmethod
+    def _schedule_view(row: dict) -> dict:
+        view = dict(row)
+        view["schedule_id"] = view.pop("id")
+        return view
+
+    def _schedule_row(self, schedule_id):
+        try:
+            sid = int(schedule_id)
+        except (TypeError, ValueError):
+            return None, None
+        with self.server._db_lock:
+            from ..scheduler.schedules import list_schedules
+            for row in list_schedules(self.server.db):
+                if row["id"] == sid:
+                    return sid, row
+        return sid, None
+
+    def _handle_schedule_presets(self, caller_email: str) -> None:
+        from ..scheduler.presets import preset_values
+        self._send_json(200, {"presets": preset_values()})
+
+    def _handle_schedules_list(self, caller_email: str) -> None:
+        from ..scheduler.schedules import list_schedules
+        from ..mcp.acl import can_access_schedule
+        role = self._caller_role(caller_email)
+        with self.server._db_lock:
+            rows = list_schedules(self.server.db)
+        out = [self._schedule_view(r) for r in rows
+               if can_access_schedule(r, caller_email, role)]
+        self._send_json(200, {"schedules": out})
+
+    def _handle_schedule_create(self, caller_email: str) -> None:
+        from ..scheduler.schedules import create_schedule
+        body = self._read_json_body()
+        if not isinstance(body, dict) or not body.get("source"):
+            self._send_json(400, {"error": "invalid_param",
+                                  "message": "source is required"})
+            return
+        try:
+            with self.server._db_lock:
+                row = create_schedule(
+                    self.server.db, owner=caller_email,
+                    source=body["source"], preset=body.get("preset", ""),
+                    param=body.get("param"),
+                    fire_time=body.get("fire_time") or "03:00",
+                    acl=body.get("acl") or "owner")
+        except ValueError as exc:
+            code = "invalid_param" if "every-N-hours" in str(exc) else "invalid_preset"
+            if "requires param" in str(exc) or "int >= 1" in str(exc):
+                code = "invalid_param"
+            self._send_json(400, {"error": code, "message": str(exc)})
+            return
+        self._send_json(200, {"schedule": self._schedule_view(row)})
+
+    def _handle_schedule_update(self, caller_email: str) -> None:
+        from ..scheduler.schedules import update_schedule
+        from ..mcp.acl import can_access_schedule
+        body = self._read_json_body() or {}
+        sid, row = self._schedule_row(body.get("schedule_id"))
+        if row is None:
+            self._send_json(404, {"error": "schedule_not_found"}); return
+        if not can_access_schedule(row, caller_email, self._caller_role(caller_email)):
+            self._send_json(403, {"error": "permission_denied"}); return
+        fields = {k: body[k] for k in ("preset", "param", "fire_time", "enabled", "acl", "source") if k in body}
+        try:
+            with self.server._db_lock:
+                updated = update_schedule(self.server.db, sid, **fields)
+        except ValueError as exc:
+            code = "invalid_param" if ("requires param" in str(exc) or "int >= 1" in str(exc)) else "invalid_preset"
+            self._send_json(400, {"error": code, "message": str(exc)}); return
+        self._send_json(200, {"schedule": self._schedule_view(updated)})
+
+    def _handle_schedule_delete(self, caller_email: str) -> None:
+        from ..scheduler.schedules import delete_schedule
+        from ..mcp.acl import can_access_schedule
+        body = self._read_json_body() or {}
+        sid, row = self._schedule_row(body.get("schedule_id"))
+        if row is None:
+            self._send_json(404, {"error": "schedule_not_found"}); return
+        if not can_access_schedule(row, caller_email, self._caller_role(caller_email)):
+            self._send_json(403, {"error": "permission_denied"}); return
+        with self.server._db_lock:
+            delete_schedule(self.server.db, sid)
+        self._send_json(200, {"deleted": sid})
+
+    def _handle_schedule_run(self, caller_email: str) -> None:
+        from ..mcp.acl import can_access_schedule
+        from ..mcp.registry import MCPContext
+        from ..mcp.dispatch import _kb_schedule_run_body
+        body = self._read_json_body() or {}
+        sid, row = self._schedule_row(body.get("schedule_id"))
+        if row is None:
+            self._send_json(404, {"error": "schedule_not_found"}); return
+        role = self._caller_role(caller_email)
+        if not can_access_schedule(row, caller_email, role):
+            self._send_json(403, {"error": "permission_denied"}); return
+        ctx = MCPContext(db=self.server.db, caller_email=caller_email,
+                         caller_role=role, agent_kind="web",
+                         config=self.server.config)
+        with self.server._db_lock:
+            result = _kb_schedule_run_body(ctx, {"schedule_id": sid})
+        if isinstance(result, dict) and result.get("ok"):
+            self._send_json(200, {"schedule_id": sid, "run": result})
+        else:
+            self._send_json(200, result)
 
     # --- /api/auth/* handlers (003 credential semantics, R2) --------------------
 
@@ -1010,11 +1141,16 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         try:
             from qdrant_client.models import (
                 FieldCondition, Filter, MatchValue)
+            must = [FieldCondition(
+                key="meta.owner_tag", match=MatchValue(value=owner_tag))]
+            source_filter = body.get("source") if isinstance(body, dict) else None
+            if isinstance(source_filter, str) and source_filter.strip():
+                must.append(FieldCondition(
+                    key="source", match=MatchValue(value=source_filter.strip())))
             results = qdrant_client_for_search.query_points(
                 coll,
                 query=query_vector,
-                query_filter=Filter(must=[FieldCondition(
-                    key="meta.owner_tag", match=MatchValue(value=owner_tag))]),
+                query_filter=Filter(must=must),
                 limit=limit,
                 with_payload=True,
             )
@@ -1521,10 +1657,27 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         if not context_lines:
             context_lines = ["(no relevant context found)"]
 
+        history_lines = []
+        raw_history = body.get("history") if isinstance(body, dict) else None
+        if isinstance(raw_history, list):
+            for entry in raw_history[-10:]:
+                if not isinstance(entry, dict):
+                    continue
+                if entry.get("role") not in ("user", "assistant"):
+                    continue
+                content = entry.get("content")
+                if not isinstance(content, str) or not content.strip():
+                    continue
+                label = "User" if entry["role"] == "user" else "Assistant"
+                history_lines.append(f"{label}: {content.strip()[:4000]}")
+        history_block = (
+            "Prior conversation:\n" + "\n".join(history_lines) + "\n\n"
+            if history_lines else "")
         prompt = (
             "You are a knowledge assistant. Answer the user's question using "
             "ONLY the context below. If the context does not contain the answer, "
             "say so explicitly. Do not invent facts.\n\n"
+            + history_block +
             "Context:\n" + "\n\n".join(context_lines) +
             "\n\nQuestion: " + query
         )
