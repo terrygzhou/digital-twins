@@ -511,3 +511,38 @@ select:focus-visible {
 .dashboard-channels-panel { grid-column: 1; }
 .dashboard-jobs-panel { grid-column: 1; }
 .dashboard-models-panel { grid-column: 1; }
+
+/* EYWA-429: tab shell, focus ring on all interactive elements, WCAG 2.2 AA targets */
+button:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+button, a, input, select {
+  min-height: 24px;
+}
+.task-nav [role="tab"] {
+  min-height: 44px;
+  min-width: 44px;
+}
+.btn.small, .task-nav [role="tab"] {
+  min-height: 44px;
+}
+.task-nav [role="tab"][aria-selected="true"] {
+  font-weight: 700;
+  text-decoration: underline;
+}
+.tab-panel[hidden] { display: none; }
+.history-row, .schedule-row, .tenant-row {
+  border-top: 1px solid #ddd;
+  padding: 0.4rem 0;
+}
+.status-pill { font-weight: 600; }
+@media (max-width: 640px) {
+  .row { flex-direction: column; }
+  .row input, .row select, .row button { width: 100%; }
+  .service-row, .channel-row { display: block; }
+  .task-nav { overflow-x: auto; }
+  form label { display: block; margin-bottom: 0.5rem; }
+}

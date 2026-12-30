@@ -55,6 +55,15 @@ EXPECTED_FETCH_TARGETS = frozenset({
     "/api/dashboard/models",
     "/api/auth/keycloak/status",
     "/api/auth/credentials",
+    # EYWA-429: schedules + tenants (central api() literals).
+    "/api/schedules/presets",
+    "/api/schedules",
+    "/api/schedules/update",
+    "/api/schedules/delete",
+    "/api/schedules/run",
+    "/api/tenants",
+    "/api/tenants/suspend",
+    "/api/tenants/delete",
 })
 
 _READY_TIMEOUT_S = 5.0
@@ -130,7 +139,9 @@ def _extract_fetch_targets(html: str) -> set[str]:
     regex matches ``fetch('`` or ``fetch("`` followed by a path up to the
     closing quote, capturing the path.
     """
-    return set(re.findall(r"""fetch\(\s*['"]([^'"]+)['"]""", html))
+    found = set(re.findall(r"""fetch\(\s*['"]([^'"]+)['"]""", html)) | set(
+        re.findall(r"""\bapi\(\s*['"]([^'"]+)['"]""", html))
+    return {path.split("?")[0] for path in found}
 
 
 # --- fixture ------------------------------------------------------------------

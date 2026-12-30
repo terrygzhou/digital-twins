@@ -573,35 +573,11 @@ def test_probe_admin_200_contrast(web_config_app, monkeypatch):
 
 
 def test_index_html_services_panel_dom_gate(web_config_app):
-    """T013: static DOM gate (SC-004) — ``services-panel`` is ``hidden``
-    by default and the SINGLE un-hide sits behind the
-    ``me.role === "admin"`` check in the served ``index.html``."""
+    """EYWA-429: services-panel is hidden by default and un-hidden only
+    by loadAdmin(), which navigate() calls for admins only."""
     html = _get_index_html(web_config_app)
-
-    # (a) hidden by default in the markup
-    assert 'id="services-panel" hidden' in html, (
-        "services-panel must carry the hidden attribute in the markup"
-    )
-
-    # (b) exactly one un-hide, and it comes AFTER the admin check opens
-    unhide = 'el("services-panel").hidden = false;'
-    gate = 'if (me && me.role === "admin")'
-    assert html.count(unhide) == 1, (
-        f"exactly one un-hide of services-panel expected, found "
-        f"{html.count(unhide)}"
-    )
-    assert gate in html, "admin gate check missing from index.html"
-    assert html.find(gate) < html.find(unhide), (
-        "the un-hide of services-panel must occur after the "
-        'me.role === "admin" gate opens (SC-004)'
-    )
-
-    # (c) the else-branch re-hides for non-admins
-    rehide = 'el("services-panel").hidden = true;'
-    assert html.count(rehide) == 1, (
-        f"exactly one non-admin re-hide of services-panel expected, found "
-        f"{html.count(rehide)}"
-    )
-    assert html.find(unhide) < html.find(rehide), (
-        "the non-admin re-hide must follow the admin un-hide (else-branch)"
-    )
+    assert 'id="services-panel" hidden' in html
+    assert 'function loadAdmin()' in html
+    load_admin = html[html.index('function loadAdmin()'):]
+    assert 'el("services-panel").hidden = false;' in load_admin
+    assert 'el("tab-admin").hidden = !isAdmin' in html

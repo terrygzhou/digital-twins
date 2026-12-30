@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="static/style.css">
 </head>
 <body>
-  <a class="skip-link" href="#auth-view">Skip to content</a>
+  <a class="skip-link" href="#main">Skip to content</a>
   <h1 class="visually-hidden">digital-twins personal KB</h1>
   <header class="topbar">
     <span class="brand">digital-twins</span>
@@ -15,8 +15,9 @@
     <button id="signout-btn" class="btn ghost" hidden>Sign out</button>
   </header>
 
+  <main id="main" tabindex="-1">
   <!-- ===================== auth section ===================== -->
-  <main id="auth-view" tabindex="-1">
+  <div id="auth-view" tabindex="-1">
     <div class="card">
       <h2>Sign in</h2>
       <form id="signin-form">
@@ -42,7 +43,8 @@
       </form>
     </div>
 
-    <div class="card">
+    <p class="hint">No account? <button type="button" class="btn ghost small" id="show-signup-btn">Create one</button></p>
+    <div class="card" id="signup-card" hidden>
       <h2>Sign up <small>(first-time users)</small></h2>
       <p class="hint">The first account created becomes the admin.</p>
       <form id="signup-form">
@@ -52,14 +54,122 @@
         <label>Password
           <input type="password" id="signup-password" required autocomplete="new-password">
         </label>
+        <p class="hint">Password must be at least 8 characters.</p>
+        <div class="row"><button type="button" class="btn ghost small" id="toggle-signup-password">Show password</button></div>
+        <p id="signup-password-hint" class="error" role="alert"></p>
         <button type="submit" class="btn primary">Sign up</button>
+        <button type="button" class="btn ghost" id="hide-signup-btn">Back to sign in</button>
         <p id="signup-error" class="error" role="alert"></p>
       </form>
     </div>
-  </main>
+  </div>
 
   <!-- ===================== main KB view ===================== -->
-  <main id="kb-view" hidden>
+  <div id="kb-view" hidden>
+    <nav aria-label="Tasks" class="task-nav">
+      <div role="tablist" aria-label="Tasks" id="task-tablist">
+        <button role="tab" id="tab-search" aria-controls="panel-search" aria-selected="true" data-view="search">Search</button>
+        <button role="tab" id="tab-ingest" aria-controls="panel-ingest" aria-selected="false" tabindex="-1" data-view="ingest">Ingest &amp; Runs</button>
+        <button role="tab" id="tab-chat" aria-controls="panel-chat" aria-selected="false" tabindex="-1" data-view="chat">Chat</button>
+        <button role="tab" id="tab-admin" aria-controls="panel-admin" aria-selected="false" tabindex="-1" data-view="admin" hidden>Admin</button>
+      </div>
+    </nav>
+    <section class="card tab-panel" id="panel-search" role="tabpanel" aria-labelledby="tab-search" tabindex="-1">
+      <h2 tabindex="-1">Search</h2>
+      <p class="hint">
+        Point count: <strong id="point-count">…</strong>
+        <button id="refresh-points-btn" class="btn ghost small">Refresh</button>
+      </p>
+      <p id="points-error" class="error" role="alert"></p>
+
+      <div class="row">
+        <input type="search" id="search-query"
+               placeholder="Search your KB…" aria-label="Search query">
+        <label>Source filter <input type="text" id="search-source" placeholder="e.g. fs" data-testid="source-filter"></label>
+        <label>Tenant filter <select id="search-tenant" data-testid="tenant-filter"><option value="">All tenants</option></select></label>
+        <label>Limit <select id="search-limit" data-testid="result-limit">
+          <option value="1">1</option><option value="5" selected>5</option><option value="20">20</option><option value="50">50</option><option value="100">100</option></select></label>
+        <button id="search-btn" class="btn primary">Search</button>
+      </div>
+      <p id="search-count" class="hint" role="status"></p>
+      <p id="search-error" class="error" role="alert"></p>
+      <div id="search-results" class="results" role="status"></div>
+    </section>
+    <section class="card tab-panel" id="panel-ingest" role="tabpanel" aria-labelledby="tab-ingest" tabindex="-1">
+      <h2 tabindex="-1">Ingest &amp; Runs</h2>
+      <div class="row">
+        <label class="inline">Source
+          <select id="ingest-source">
+            <option value="all">All enabled sources</option>
+          </select>
+        </label>
+        <button id="ingest-btn" class="btn primary">Trigger ingestion</button>
+      </div>
+      <p id="ingest-error" class="error" role="alert"></p>
+      <p id="ingest-result" class="hint" role="status"></p>
+
+      <hr>
+
+      <h3>Run history</h3>
+      <div class="row">
+        <label>Limit <select id="history-limit" data-testid="history-limit">
+          <option value="1">1</option><option value="10" selected>10</option><option value="25">25</option><option value="100">100</option></select></label>
+        <label>Tenant filter <select id="history-tenant" data-testid="history-tenant"><option value="">All tenants</option></select></label>
+      </div>
+      <p id="audit-error" class="error" role="alert"></p>
+      <div id="audit-row" class="audit-row">No runs yet.</div>
+      <div id="history-rows" class="history-rows" role="status"></div>
+    </section>
+    <section class="card schedules-panel" id="schedules-panel">
+      <h2 tabindex="-1">Schedules</h2>
+      <p id="schedules-error" class="error" role="alert"></p>
+      <div id="schedules-rows" class="schedules-rows" role="status"></div>
+      <h3>Create / edit schedule</h3>
+      <form id="schedule-form">
+        <label>Source <input type="text" id="schedule-source" required></label>
+        <label>Preset <select id="schedule-preset" data-testid="schedule-preset"></select></label>
+        <label>Param (every-N-hours) <input type="number" id="schedule-param" min="1"></label>
+        <label>Fire time (HH:MM) <input type="text" id="schedule-fire-time" value="03:00"></label>
+        <p id="schedule-form-error" class="error" role="alert"></p>
+        <button type="submit" class="btn primary">Save schedule</button>
+      </form>
+    </section>
+
+    <section class="card tab-panel" id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" tabindex="-1">
+      <h2 tabindex="-1">Chat</h2>
+      <div class="row">
+        <input type="text" id="chat-query"
+               placeholder="Ask your KB…" aria-label="Chat query">
+        <button id="chat-btn" class="btn primary">Send</button>
+      </div>
+      <p id="chat-error" class="error" role="alert"></p>
+      <div id="chat-transcript" class="results" role="status" aria-live="polite"></div>
+      <div id="chat-answer" class="results" role="status"></div>
+    </section>
+
+    <section class="card tab-panel" id="panel-admin" role="tabpanel" aria-labelledby="tab-admin" tabindex="-1" hidden>
+      <h2 tabindex="-1">Admin</h2>
+    <section class="card tenants-panel" id="tenants-panel" hidden>
+      <h2 tabindex="-1">Tenants</h2>
+      <p id="tenants-error" class="error" role="alert"></p>
+      <div id="tenants-rows" class="tenants-rows" role="status"></div>
+      <h3>Create tenant</h3>
+      <form id="tenant-form">
+        <label>Slug <input type="text" id="tenant-slug" required></label>
+        <label>Name <input type="text" id="tenant-name" required></label>
+        <label>Dimension <input type="number" id="tenant-dimension" required></label>
+        <p id="tenant-form-error" class="error" role="alert"></p>
+        <button type="submit" class="btn primary">Create tenant</button>
+      </form>
+      <dialog id="tenant-delete-dialog" aria-labelledby="tenant-delete-heading">
+        <h3 id="tenant-delete-heading">Retire tenant</h3>
+        <p id="tenant-delete-text"></p>
+        <div class="row">
+          <button type="button" class="btn ghost" id="tenant-delete-cancel">Cancel</button>
+          <button type="button" class="btn primary" id="tenant-delete-confirm">Retire</button>
+        </div>
+      </dialog>
+    </section>
     <!-- dashboard left column: read-only admin overview panels (FR-D4,
          hidden by default; un-hidden in showKbView() for admin only). -->
     <div id="dashboard-side" class="dashboard-side">
@@ -84,54 +194,6 @@
         <div id="dashboard-models-rows" class="dashboard-rows"></div>
       </section>
     </div>
-    <section class="card kb-panel" id="kb-panel">
-      <h2>Knowledge base</h2>
-      <p class="hint">
-        Point count: <strong id="point-count">…</strong>
-        <button id="refresh-points-btn" class="btn ghost small">Refresh</button>
-      </p>
-      <p id="points-error" class="error" role="alert"></p>
-
-      <div class="row">
-        <input type="search" id="search-query"
-               placeholder="Search your KB…" aria-label="Search query">
-        <button id="search-btn" class="btn primary">Search</button>
-      </div>
-      <p id="search-error" class="error" role="alert"></p>
-      <div id="search-results" class="results" role="status"></div>
-
-      <hr>
-
-      <div class="row">
-        <label class="inline">Source
-          <select id="ingest-source">
-            <option value="all">All enabled sources</option>
-          </select>
-        </label>
-        <button id="ingest-btn" class="btn primary">Trigger ingestion</button>
-      </div>
-      <p id="ingest-error" class="error" role="alert"></p>
-      <p id="ingest-result" class="hint" role="status"></p>
-
-      <hr>
-
-      <h3>Last run (audit)</h3>
-      <p id="audit-error" class="error" role="alert"></p>
-      <div id="audit-row" class="audit-row">No runs yet.</div>
-    </section>
-
-    <section class="card chat-panel">
-      <h2>Chat</h2>
-      <p class="hint">Chat requires an LLM endpoint; until then the server returns 501 not_implemented.</p>
-      <div class="row">
-        <input type="text" id="chat-query"
-               placeholder="Ask your KB…" aria-label="Chat query">
-        <button id="chat-btn" class="btn primary">Send</button>
-      </div>
-      <p id="chat-error" class="error" role="alert"></p>
-      <div id="chat-answer" class="results" role="status"></div>
-    </section>
-
     <p id="config-role-hint" class="hint" hidden>
       Services and channel configuration are admin-only — sign in with an
       admin account (the one created by <code>digital-twins setup</code>)
@@ -165,7 +227,9 @@
       <p id="channels-error" class="error" role="alert"></p>
       <div id="channels-rows" class="channels-rows"></div>
     </section>
+    </section>  </div>
   </main>
+
 
   <script>
   (function () {
@@ -174,6 +238,10 @@
     var TOKEN_KEY = "digital_twins.session_token";
     var token = null;
     var me = null;
+    var chatTranscript = [];
+    var editingScheduleId = null;
+    var currentView = null;
+    var entryLoaded = {};
 
     // ---- helpers ------------------------------------------------------------
 
@@ -213,6 +281,103 @@
     // Every /api/* call is a direct fetch() below — the static UI drives the
     // REST surface only, no parallel client-side logic (SC-006).
 
+
+    // ---- central api + busy guard + task navigation (EYWA-429) --------------
+
+    function api(path, options) {
+      options = options || {};
+      var init = { method: options.method || "GET", headers: authHeaders() };
+      if (options.body !== undefined) init.body = JSON.stringify(options.body);
+      return fetch(path, init).then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (data) {
+          if (r.status === 401) { showAuthView(); }
+          else if (r.status === 403 && data && data.error === "tenant_suspended") {
+            showAuthView();
+            if (el("signin-error")) showError("signin-error", data);
+          }
+          return { ok: r.ok, status: r.status, data: data };
+        });
+      });
+    }
+
+    function withBusy(btnId, fn) {
+      var btn = el(btnId);
+      if (!btn || btn.disabled) return;
+      var label = btn.textContent;
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+      btn.textContent = "Working…";
+      Promise.resolve().then(fn).then(function () {
+        btn.disabled = false; btn.removeAttribute("aria-busy");
+        btn.textContent = label;
+      }).catch(function () {
+        btn.disabled = false; btn.removeAttribute("aria-busy");
+        btn.textContent = label;
+      });
+    }
+
+    var VIEW_LOADERS = {
+      search: function () { refreshPoints(); },
+      ingest: function () { loadHistory(); loadSchedules(); },
+      chat: function () {},
+      admin: function () { loadAdmin(); }
+    };
+
+    function navigate(view) {
+      var allowed = ["search", "ingest", "chat"];
+      if (me && me.role === "admin") allowed.push("admin");
+      if (allowed.indexOf(view) < 0) view = "search";
+      currentView = view;
+      entryLoaded = {};
+      document.querySelectorAll('[role="tab"]').forEach(function (tab) {
+        var active = tab.getAttribute("data-view") === view;
+        tab.setAttribute("aria-selected", active ? "true" : "false");
+        tab.tabIndex = active ? 0 : -1;
+      });
+      document.querySelectorAll('[role="tabpanel"]').forEach(function (panel) {
+        panel.hidden = panel.getAttribute("aria-labelledby") !== "tab-" + view;
+      });
+      var loader = VIEW_LOADERS[view];
+      if (loader) loader();
+      var heading = el("panel-" + view);
+      if (heading) {
+        var h2 = heading.querySelector("h2");
+        if (h2) h2.focus();
+      }
+    }
+
+    function loadAdmin() {
+      if (entryLoaded.admin) return; entryLoaded.admin = true;
+      el("tenants-panel").hidden = false;
+      el("services-panel").hidden = false;
+      el("channels-panel").hidden = false;
+      ["dashboard-account-panel", "dashboard-channels-panel",
+       "dashboard-jobs-panel", "dashboard-models-panel"].forEach(function (pid) {
+        el(pid).hidden = false;
+      });
+      el("config-role-hint").hidden = true;
+      loadTenants(); loadServices(); loadChannels();
+      loadDashboardAccounts(); loadDashboardJobs();
+      loadDashboardModels(); loadDashboardChannels();
+    }
+
+    function onTablistKeydown(e) {
+      var tabs = Array.prototype.filter.call(
+        document.querySelectorAll('[role="tab"]'), function (t) { return !t.hidden; });
+      var idx = tabs.indexOf(document.activeElement);
+      if (idx < 0) return;
+      var next = null;
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (idx + 1) % tabs.length;
+      else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = (idx - 1 + tabs.length) % tabs.length;
+      else if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = tabs.length - 1;
+      if (next !== null) {
+        e.preventDefault();
+        navigate(tabs[next].getAttribute("data-view"));
+        tabs[next].focus();
+      }
+    }
+
     // ---- view switching -----------------------------------------------------
 
     function showAuthView() {
@@ -228,44 +393,13 @@
       el("signout-btn").hidden = false;
       el("session-user").textContent =
         me ? me.email + " (" + me.role + ")" : "";
-      refreshPoints();
-      refreshAudit();
-      // Services panel: admin-only config surface (009 SC-004).
-      if (me && me.role === "admin") {
-        el("services-panel").hidden = false;
-        loadServices();
-      } else {
-        el("services-panel").hidden = true;
-        el("config-role-hint").hidden = false;
-      }
-      // Channels panel: admin-only config surface (channels-config SC-004
-      // discipline — same gate as the services panel, co-located).
-      if (me && me.role === "admin") {
-        el("channels-panel").hidden = false;
-        loadChannels();
-        el("config-role-hint").hidden = true;
-      } else {
-        el("channels-panel").hidden = true;
-        el("config-role-hint").hidden = false;
-      }
-      // Dashboard left column: the four read-only overview panels
-      // (FR-D4, admin-only — SC-004, the same admin gate as the
-      // services / channels panels above, co-located).
-      if (me && me.role === "admin") {
-        el("dashboard-account-panel").hidden = false;
-        el("dashboard-channels-panel").hidden = false;
-        el("dashboard-jobs-panel").hidden = false;
-        el("dashboard-models-panel").hidden = false;
-        loadDashboardAccounts();
-        loadDashboardJobs();
-        loadDashboardModels();
-        loadDashboardChannels();
-      } else {
-        el("dashboard-account-panel").hidden = true;
-        el("dashboard-channels-panel").hidden = true;
-        el("dashboard-jobs-panel").hidden = true;
-        el("dashboard-models-panel").hidden = true;
-      }
+      var isAdmin = !!(me && me.role === "admin");
+      el("tab-admin").hidden = !isAdmin;
+      el("services-panel").hidden = !isAdmin;
+      el("channels-panel").hidden = !isAdmin;
+      el("config-role-hint").hidden = isAdmin;
+      var view = (window.location.hash || "#search").replace(/^#/, "");
+      navigate(view);
     }
 
     // ---- data loads ---------------------------------------------------------
@@ -287,32 +421,57 @@
         });
     }
 
-    function refreshAudit() {
-      fetch("/api/audit/recent", { headers: authHeaders() })
-        .then(function (r) { return r.json().catch(function () { return null; }); })
-        .then(function (data) {
-          var node = el("audit-row");
-          if (!data || data.error) {
-            showError("audit-error", data);
-            node.textContent = "Unavailable.";
-            return;
-          }
-          // Most recent first, so the last run is rows[0].
-          var rows = data.rows || [];
-          if (!rows.length) {
-            node.textContent = "No runs yet.";
-            return;
-          }
-          var r = rows[0];
-          node.textContent = [
-            r.status, r.trigger, r.scheduled_by, r.started_at, r.completed_at
-          ].filter(Boolean).join(" · ");
-        })
-        .catch(function () {
-          el("audit-row").textContent = "Unavailable.";
-          showError("audit-error", { error: "network error" });
+    function loadHistory() {
+      if (entryLoaded.history) return; entryLoaded.history = true;
+      if (!(me && me.role === "admin")) {
+        el("history-rows").textContent = "Run history is admin-only.";
+        el("audit-row").textContent = "";
+        return;
+      }
+      var limit = (el("history-limit") || {}).value || "10";
+      var tenant = (el("history-tenant") || {}).value || "";
+      api("/api/audit/recent?limit=" + encodeURIComponent(limit) +
+        (tenant ? "&tenant=" + encodeURIComponent(tenant) : "")).then(function (res) {
+        var out = el("history-rows");
+        if (!res.data || res.data.error) {
+          showError("audit-error", res.data);
+          out.textContent = "Unavailable.";
+          return;
+        }
+        var runs = res.data.runs || [];
+        out.textContent = "";
+        if (!runs.length) {
+          out.textContent = "No runs yet.";
+          var trigger = document.createElement("button");
+          trigger.className = "btn ghost small";
+          trigger.textContent = "Trigger ingest";
+          trigger.addEventListener("click", function () { el("ingest-source").focus(); });
+          out.appendChild(document.createTextNode(" "));
+          out.appendChild(trigger);
+          return;
+        }
+        runs.forEach(function (r) {
+          var row = document.createElement("div");
+          row.className = "history-row";
+          var meta = document.createElement("span");
+          meta.textContent = [r.status, r.trigger, r.scheduled_by,
+            r.started_at, r.completed_at].filter(Boolean).join(" \u00b7 ");
+          row.appendChild(meta);
+          var counts = r.per_source_counts || {};
+          Object.keys(counts).forEach(function (src) {
+            var chip = document.createElement("span");
+            chip.className = "badge";
+            chip.textContent = src + ": " + counts[src];
+            row.appendChild(chip);
+          });
+          out.appendChild(row);
         });
+      }).catch(function () {
+        el("history-rows").textContent = "Unavailable.";
+        showError("audit-error", { error: "network error" });
+      });
     }
+    function refreshAudit() { loadHistory(); }
 
     // ---- actions ------------------------------------------------------------
 
@@ -350,6 +509,11 @@
     function doSignup(event) {
       event.preventDefault();
       clearError("signup-error");
+      clearError("signup-password-hint");
+      if (el("signup-password").value.length < 8) {
+        showError("signup-password-hint", { error: "Password must be at least 8 characters." });
+        return;
+      }
       var email = el("signup-email").value;
       var password = el("signup-password").value;
       var body = JSON.stringify({ email: email, password: password });
@@ -383,36 +547,41 @@
       }).then(function () {
         token = null;
         me = null;
+        chatTranscript = [];
         try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
         showAuthView();
       });
     }
 
     function doSearch(event) {
-      event.preventDefault();
+      if (event && event.preventDefault) event.preventDefault();
       var q = el("search-query").value.trim();
       if (!q) return;
       clearError("search-error");
       el("search-results").textContent = "Searching…";
-      fetch("/api/kb/search", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({ query: q })
-      }).then(function (r) {
-        return r.json().catch(function () { return null; });
-      }).then(function (data) {
+      el("search-count").textContent = "";
+      var body = { query: q, expand: true,
+        limit: parseInt(el("search-limit").value, 10) || 5 };
+      var source = el("search-source").value.trim();
+      if (source) body.source = source;
+      var tenant = el("search-tenant").value;
+      api("/api/kb/search" + (tenant ? "?tenant=" + encodeURIComponent(tenant) : ""),
+          { method: "POST", body: body }).then(function (res) {
+        var data = res.data;
         if (!data || data.error) {
           showError("search-error", data);
           el("search-results").textContent = "";
           return;
         }
         var results = data.results || [];
+        el("search-count").textContent =
+          results.length + " result(s) — limit: " + body.limit;
         var out = el("search-results");
+        out.textContent = "";
         if (!results.length) {
           out.textContent = "No results.";
           return;
         }
-        out.innerHTML = "";
         results.forEach(function (row) {
           var div = document.createElement("div");
           div.className = "result";
@@ -425,17 +594,46 @@
           text.textContent = row.text || "";
           div.appendChild(text);
           var meta = document.createElement("small");
-          meta.textContent = [row.source, row.source_url,
+          meta.textContent = [row.source,
             "chunk " + (row.chunk_index == null ? "" : row.chunk_index)]
-            .filter(Boolean).join(" · ");
+            .filter(Boolean).join(" \u00b7 ");
           div.appendChild(meta);
+          var link = safeSourceLink(row.source_url);
+          if (link) div.appendChild(link);
           out.appendChild(div);
+          (row.related || []).forEach(function (rel) {
+            var rdiv = document.createElement("div");
+            rdiv.className = "result expanded";
+            rdiv.setAttribute("data-expanded", "true");
+            var flag = document.createElement("span");
+            flag.className = "badge";
+            flag.textContent = "Graph-expanded";
+            rdiv.appendChild(flag);
+            var detail = document.createElement("small");
+            detail.textContent = "item_id: " + (rel.item_id || "") +
+              " \u00b7 content_hash: " + String(rel.content_hash || "").slice(0, 12);
+            rdiv.appendChild(detail);
+            out.appendChild(rdiv);
+          });
         });
-      })
-      .catch(function () {
+      }).catch(function () {
         showError("search-error", { error: "network error" });
         el("search-results").textContent = "";
       });
+    }
+
+    function safeSourceLink(sourceUrl) {
+      if (!sourceUrl) return null;
+      try {
+        var url = new URL(sourceUrl, window.location.href);
+        if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+      } catch (e) { return null; }
+      var a = document.createElement("a");
+      a.href = sourceUrl;
+      a.target = "_blank";
+      a.setAttribute("rel", "noopener");
+      a.textContent = sourceUrl;
+      return a;
     }
 
     function doIngest() {
@@ -466,33 +664,61 @@
       });
     }
 
+    function renderChatTranscript() {
+      var out = el("chat-transcript");
+      out.textContent = "";
+      chatTranscript.forEach(function (exchange) {
+        var div = document.createElement("div");
+        div.className = "chat-exchange";
+        var q = document.createElement("p");
+        q.textContent = "You: " + exchange.query;
+        div.appendChild(q);
+        if (exchange.answer) {
+          var a = document.createElement("p");
+          a.textContent = "Assistant: " + exchange.answer;
+          div.appendChild(a);
+        }
+        (exchange.sources || []).forEach(function (src) {
+          var sdiv = document.createElement("div");
+          sdiv.className = "citation";
+          sdiv.textContent = src.source || "source";
+          var link = safeSourceLink(src.source_url);
+          if (link) { sdiv.appendChild(document.createTextNode(" ")); sdiv.appendChild(link); }
+          div.appendChild(sdiv);
+        });
+        out.appendChild(div);
+      });
+    }
+
     function doChat() {
       var q = el("chat-query").value.trim();
       if (!q) return;
       clearError("chat-error");
-      el("chat-answer").textContent = "…";
-      fetch("/api/kb/chat", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({ query: q })
-      }).then(function (r) {
-        return r.json().catch(function () { return null; });
-      }).then(function (data) {
-        if (!data || (data.error || data.code) || !data.answer) {
-          // 006 ships the chat surface only: without an LLM endpoint the
-          // server returns 501 not_implemented with a remediation hint.
-          showError("chat-error", {
-            error: data && (data.remediation || data.message || data.error)
-          });
-          el("chat-answer").textContent = "";
-          return;
-        }
-        el("chat-answer").textContent = data.answer;
-      })
-      .catch(function () {
-        showError("chat-error", { error: "network error" });
-        el("chat-answer").textContent = "";
-      });
+      el("chat-query").value = "";
+      var history = chatTranscript.map(function (ex) {
+        return [
+          { role: "user", content: ex.query },
+          { role: "assistant", content: ex.answer || "" }
+        ];
+      }).reduce(function (acc, pair) { return acc.concat(pair); }, []);
+      api("/api/kb/chat", { method: "POST", body: { query: q, history: history } })
+        .then(function (res) {
+          var data = res.data;
+          if (res.status === 501 || (!data && !res.ok)) {
+            chatTranscript.push({ query: q, answer: "", sources: [] });
+            renderChatTranscript();
+            showError("chat-error", { error: (data && data.remediation) || "chat not configured" });
+            return;
+          }
+          if (!data || data.error || !data.answer) {
+            showError("chat-error", data);
+            return;
+          }
+          chatTranscript.push({ query: q, answer: data.answer, sources: data.sources || [] });
+          renderChatTranscript();
+        }).catch(function () {
+          showError("chat-error", { error: "network error" });
+        });
     }
 
     // ---- services panel (009: admin config surface) --------------------------
@@ -549,9 +775,12 @@
         };
         inp.placeholder = labels[spec.knob] ||
           "API key (blank = keep current)";
-        inp.setAttribute("aria-label",
-          service + "." + spec.knob + " — " +
-          inp.placeholder);
+        inp.id = "service-cred-" + service + "-" + spec.knob;
+        inp.setAttribute("aria-label", service + "." + spec.knob);
+        var credLabel = document.createElement("label");
+        credLabel.setAttribute("for", inp.id);
+        credLabel.textContent = service + " " + spec.knob;
+        row.appendChild(credLabel);
         row.appendChild(inp);
         inputs.push(inp);
       });
@@ -616,8 +845,12 @@
         var input = document.createElement("input");
         input.type = "text";
         input.className = "service-url";
+        input.id = "service-url-" + service;
         input.value = s.url || "";
-        input.setAttribute("aria-label", service + " endpoint");
+        var urlLabel = document.createElement("label");
+        urlLabel.setAttribute("for", input.id);
+        urlLabel.textContent = service + " endpoint";
+        urlCell.appendChild(urlLabel);
         urlCell.appendChild(input);
 
         // 011: write-only credential inputs (order fixed by
@@ -875,7 +1108,11 @@
         maxItemsInp.className = "channel-number";
         maxItemsInp.id = "channels-max-items-" + name;
         maxItemsInp.value = String(s.max_items);
-        maxItemsInp.setAttribute("aria-label", name + " max_items");
+        maxItemsInp.id = "channels-max-items-" + name;
+        var maxLabel = document.createElement("label");
+        maxLabel.setAttribute("for", maxItemsInp.id);
+        maxLabel.textContent = "max_items";
+        row.appendChild(maxLabel);
         row.appendChild(maxItemsInp);
 
         var timeoutInp = document.createElement("input");
@@ -883,20 +1120,41 @@
         timeoutInp.className = "channel-number";
         timeoutInp.id = "channels-timeout-s-" + name;
         timeoutInp.value = String(s.timeout_s);
-        timeoutInp.setAttribute("aria-label", name + " timeout_s");
+        timeoutInp.id = "channels-timeout-s-" + name;
+        var timeoutLabel = document.createElement("label");
+        timeoutLabel.setAttribute("for", timeoutInp.id);
+        timeoutLabel.textContent = "timeout_s";
+        row.appendChild(timeoutLabel);
         row.appendChild(timeoutInp);
 
         // Per-source account knobs (email address + IMAP host) — the
         // imap_mail provider fields.  Shown for every source so the
         // UI is uniform; the backend persists them verbatim.  FR-004:
         // these are account identifiers, not credentials.
+        var isAccountSource = /imap/i.test(name) || !!s.email || !!s.imap_host;
+        if (!isAccountSource) {
+          // Account fields only for sources that use them.
+          var save0 = document.createElement("button");
+          save0.className = "btn ghost small channels-save-btn";
+          save0.textContent = "Save";
+          save0.addEventListener("click", function () {
+            saveChannel(name, enabledInp, maxItemsInp, timeoutInp, null, null);
+          });
+          row.appendChild(save0);
+          out.appendChild(row);
+          return;
+        }
         var emailInp = document.createElement("input");
         emailInp.type = "email";
         emailInp.className = "channel-text";
         emailInp.id = "channels-email-" + name;
         emailInp.placeholder = "email account";
         emailInp.value = s.email || "";
-        emailInp.setAttribute("aria-label", name + " email account");
+        emailInp.id = "channels-email-" + name;
+        var emailLabel = document.createElement("label");
+        emailLabel.setAttribute("for", emailInp.id);
+        emailLabel.textContent = "email account";
+        row.appendChild(emailLabel);
         row.appendChild(emailInp);
 
         var hostInp = document.createElement("input");
@@ -905,7 +1163,11 @@
         hostInp.id = "channels-imap-host-" + name;
         hostInp.placeholder = "imap host";
         hostInp.value = s.imap_host || "";
-        hostInp.setAttribute("aria-label", name + " imap host");
+        hostInp.id = "channels-imap-host-" + name;
+        var hostLabel = document.createElement("label");
+        hostLabel.setAttribute("for", hostInp.id);
+        hostLabel.textContent = "imap host";
+        row.appendChild(hostLabel);
         row.appendChild(hostInp);
 
         var save = document.createElement("button");
@@ -1161,8 +1423,160 @@ clearError("channels-error");
             return;
           }
           me = data;
+          populateTenantFilters();
           showKbView();
         });
+    }
+
+
+    // ---- tenants (Admin) ----------------------------------------------------
+
+    function loadTenants() {
+      if (entryLoaded.tenants) return; entryLoaded.tenants = true;
+      api("/api/tenants").then(function (res) {
+        var out = el("tenants-rows");
+        out.textContent = "";
+        if (!res.data || res.data.error) {
+          showError("tenants-error", res.data); return;
+        }
+        (res.data.tenants || []).forEach(function (t) {
+          var row = document.createElement("div");
+          row.className = "tenant-row";
+          var state = document.createElement("span");
+          state.className = "status-pill";
+          state.textContent = "State: " + (t.status || "active");
+          row.appendChild(state);
+          var name = document.createElement("span");
+          name.textContent = (t.slug || t.name || "tenant") + " (" + (t.status || "active") + ")";
+          row.appendChild(name);
+          if (t.status !== "deleted") {
+            var susp = document.createElement("button");
+            susp.className = "btn ghost small";
+            susp.textContent = "Suspend";
+            susp.addEventListener("click", function () {
+              api("/api/tenants/suspend", { method: "POST", body: { slug: t.slug } })
+                .then(function () { entryLoaded.tenants = false; loadTenants(); });
+            });
+            row.appendChild(susp);
+            var del = document.createElement("button");
+            del.className = "btn ghost small";
+            del.textContent = "Delete";
+            del.addEventListener("click", function () { openTenantDelete(t, del); });
+            row.appendChild(del);
+          }
+          out.appendChild(row);
+        });
+      }).catch(function () { showError("tenants-error", { error: "network error" }); });
+    }
+
+    var tenantDeleteTarget = null;
+    function openTenantDelete(t, invokingBtn) {
+      tenantDeleteTarget = { slug: t.slug, invoking: invokingBtn };
+      el("tenant-delete-text").textContent =
+        "Retire tenant " + (t.slug || t.name) + "? The record is kept for audit; " +
+        "its data store is dropped separately.";
+      var dialog = el("tenant-delete-dialog");
+      if (typeof dialog.showModal === "function") dialog.showModal();
+      else dialog.setAttribute("open", "");
+      el("tenant-delete-cancel").focus();
+    }
+    function closeTenantDelete() {
+      var dialog = el("tenant-delete-dialog");
+      if (typeof dialog.close === "function") dialog.close();
+      else dialog.removeAttribute("open");
+      if (tenantDeleteTarget && tenantDeleteTarget.invoking) {
+        tenantDeleteTarget.invoking.focus();
+      }
+    }
+
+    // ---- schedules (Ingest & Runs) ------------------------------------------
+
+    function loadSchedulePresets() {
+      api("/api/schedules/presets").then(function (res) {
+        var select = el("schedule-preset");
+        select.textContent = "";
+        (res.data && res.data.presets || []).forEach(function (preset) {
+          var opt = document.createElement("option");
+          opt.value = preset; opt.textContent = preset;
+          select.appendChild(opt);
+        });
+      });
+    }
+
+    function loadSchedules() {
+      if (entryLoaded.schedules) return; entryLoaded.schedules = true;
+      loadSchedulePresets();
+      api("/api/schedules").then(function (res) {
+        var out = el("schedules-rows");
+        out.textContent = "";
+        if (!res.data || res.data.error) {
+          showError("schedules-error", res.data); return;
+        }
+        (res.data.schedules || []).forEach(function (s) {
+          var row = document.createElement("div");
+          row.className = "schedule-row";
+          var info = document.createElement("span");
+          info.textContent = [
+            "owner: " + (s.owner || ""), "source: " + (s.source || ""),
+            "preset: " + (s.preset || ""),
+            "state: " + (s.enabled ? "Enabled" : "Disabled"),
+            "next run: " + (s.next_fire_at || "unknown")
+          ].join(" \\u00b7 ");
+          row.appendChild(info);
+          var run = document.createElement("button");
+          run.className = "btn ghost small";
+          run.id = "schedule-run-" + s.schedule_id;
+          run.textContent = "Run now";
+          run.addEventListener("click", function () {
+            withBusy("schedule-run-" + s.schedule_id, function () {
+              return api("/api/schedules/run", { method: "POST",
+                body: { schedule_id: s.schedule_id } }).then(function () {
+                entryLoaded.schedules = false; entryLoaded.history = false;
+                loadSchedules(); loadHistory();
+              });
+            });
+          });
+          row.appendChild(run);
+          var editBtn = document.createElement("button");
+          editBtn.className = "btn ghost small";
+          editBtn.textContent = "Edit";
+          editBtn.addEventListener("click", function () {
+            editingScheduleId = s.schedule_id;
+            el("schedule-source").value = s.source || "";
+            el("schedule-preset").value = s.preset || "";
+            if (s.param) el("schedule-param").value = s.param;
+            el("schedule-fire-time").value = s.fire_time || "03:00";
+          });
+          row.appendChild(editBtn);
+          var delBtn = document.createElement("button");
+          delBtn.className = "btn ghost small";
+          delBtn.textContent = "Delete";
+          delBtn.addEventListener("click", function () {
+            api("/api/schedules/delete", { method: "POST",
+              body: { schedule_id: s.schedule_id } }).then(function () {
+              entryLoaded.schedules = false; loadSchedules();
+            });
+          });
+          row.appendChild(delBtn);
+          out.appendChild(row);
+        });
+      }).catch(function () { showError("schedules-error", { error: "network error" }); });
+    }
+
+    function populateTenantFilters() {
+      if (!(me && me.role === "admin")) return;
+      api("/api/tenants").then(function (res) {
+        ["search-tenant", "history-tenant"].forEach(function (id) {
+          var select = el(id);
+          if (!select) return;
+          (res.data && res.data.tenants || []).forEach(function (t) {
+            var opt = document.createElement("option");
+            opt.value = String(t.id || t.tenant_id || "");
+            opt.textContent = t.slug || t.name || "tenant";
+            select.appendChild(opt);
+          });
+        });
+      });
     }
 
     // ---- wiring -------------------------------------------------------------
@@ -1182,6 +1596,99 @@ clearError("channels-error");
       if (e.key === "Enter") { e.preventDefault(); doChat(); }
     });
     el("services-test-all-btn").addEventListener("click", testAllServices);
+
+    document.querySelectorAll('[role="tab"]').forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        navigate(tab.getAttribute("data-view"));
+      });
+    });
+    el("task-tablist").addEventListener("keydown", onTablistKeydown);
+    el("history-limit").addEventListener("change", function () {
+      entryLoaded.history = false; loadHistory();
+    });
+    el("history-tenant").addEventListener("change", function () {
+      entryLoaded.history = false; loadHistory();
+    });
+    el("search-limit").addEventListener("change", function () {
+      if (el("search-query").value.trim()) doSearch({ preventDefault: function () {} });
+    });
+    el("show-signup-btn").addEventListener("click", function () {
+      el("signup-card").hidden = false;
+    });
+    el("hide-signup-btn").addEventListener("click", function () {
+      el("signup-card").hidden = true;
+    });
+    el("toggle-signup-password").addEventListener("click", function () {
+      var pw = el("signup-password");
+      var show = pw.type === "password";
+      pw.type = show ? "text" : "password";
+      el("toggle-signup-password").textContent = show ? "Hide password" : "Show password";
+    });
+    el("tenant-form").addEventListener("submit", function (e) {
+      e.preventDefault();
+      clearError("tenant-form-error");
+      api("/api/tenants", { method: "POST", body: {
+        slug: el("tenant-slug").value.trim(),
+        name: el("tenant-name").value.trim(),
+        dimension: parseInt(el("tenant-dimension").value, 10) } })
+        .then(function (res) {
+          if (!res.data || res.data.error) { showError("tenant-form-error", res.data); return; }
+          entryLoaded.tenants = false; loadTenants();
+          e.target.reset();
+        });
+    });
+    el("tenant-delete-cancel").addEventListener("click", closeTenantDelete);
+    el("tenant-delete-dialog").addEventListener("cancel", function () {
+      closeTenantDelete();
+    });
+    el("tenant-delete-confirm").addEventListener("click", function () {
+      if (!tenantDeleteTarget) return;
+      var slug = tenantDeleteTarget.slug;
+      api("/api/tenants/delete", { method: "POST", body: { slug: slug } })
+        .then(function () {
+          closeTenantDelete();
+          entryLoaded.tenants = false; loadTenants();
+        });
+    });
+    el("schedule-preset").addEventListener("change", function () {
+      if (el("schedule-preset").value === "every-N-hours") {
+        el("schedule-param").focus();
+      }
+    });
+    el("schedule-form").addEventListener("submit", function (e) {
+      e.preventDefault();
+      clearError("schedule-form-error");
+      var preset = el("schedule-preset").value;
+      var param = el("schedule-param").value ? parseInt(el("schedule-param").value, 10) : null;
+      var fireTime = el("schedule-fire-time").value.trim() || "03:00";
+      if (preset === "every-N-hours" && (!param || param < 1)) {
+        showError("schedule-form-error", { error: "every-N-hours requires param >= 1" });
+        return;
+      }
+      if (preset !== "every-N-hours" && !/^\d{2}:\d{2}$/.test(fireTime)) {
+        showError("schedule-form-error", { error: "fire time must be HH:MM" });
+        return;
+      }
+      var body = { source: el("schedule-source").value.trim(), preset: preset,
+        fire_time: fireTime };
+      if (param) body.param = param;
+      if (typeof editingScheduleId !== "undefined" && editingScheduleId) {
+        body.schedule_id = editingScheduleId;
+        api("/api/schedules/update", { method: "POST", body: body }).then(function (res) {
+          if (!res.data || res.data.error) { showError("schedule-form-error", res.data); return; }
+          editingScheduleId = null;
+          entryLoaded.schedules = false; loadSchedules();
+          e.target.reset();
+        });
+        return;
+      }
+      api("/api/schedules", { method: "POST", body: body }).then(function (res) {
+        if (!res.data || res.data.error) { showError("schedule-form-error", res.data); return; }
+        entryLoaded.schedules = false; loadSchedules();
+        e.target.reset();
+      });
+    });
+
 
     // Keycloak entry point (EYWA-425): insert only when enabled.
     fetch("/api/auth/keycloak/status").then(function (r) { return r.json(); })
