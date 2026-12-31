@@ -26,7 +26,24 @@ from digital_twins.scheduler.presets import expand_next, preset_values
 _VALID_PRESETS = tuple(preset_values())
 
 _COLUMNS = ("id", "owner", "source", "preset", "param", "fire_time",
-            "enabled", "next_fire_at", "acl", "created_at", "updated_at")
+            "enabled", "next_fire_at", "acl", "created_at", "updated_at",
+            "tenant_id")  # v9 (PL-30): appended by ALTER, always last
+
+
+def _resolve_owner_tenant(db, owner: str, tenant_id: int | None = None) -> int:
+    """The tenant a schedule is stamped with (PL-30).
+
+    An explicit ``tenant_id`` wins; otherwise resolve the owner's
+    account tenant via the ``account_tenant_id`` rule (Keycloak-mirrored
+    row preferred, else lowest tenant id); unresolved owner → 1.
+    """
+    if tenant_id is not None:
+        return int(tenant_id)
+    try:
+        from ..accounts import account_tenant_id
+        return account_tenant_id(db, owner) or 1
+    except Exception:
+        return 1
 
 
 # --- time helpers (module-private) -----------------------------------------
@@ -109,6 +126,7 @@ def create_schedule(
     fire_time: str = "03:00",
     now: datetime | None = None,
     acl: str = "owner",
+    tenant_id: int | None = None,
 ) -> dict:
     """Create a schedule; upsert on the UNIQUE (owner, source, preset, param,
     fire_time) key.
@@ -147,11 +165,11 @@ def create_schedule(
     db.execute(
         "INSERT INTO schedules "
         "(owner, source, preset, param, fire_time, enabled, next_fire_at, "
-        " acl, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
+        " acl, created_at, updated_at, tenant_id) "
+        "VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)",
         (owner, source, preset, param, fire_time,
          _next_fire_at_iso(preset, param, fire_time, ref, ref),
-         acl, ts, ts),
+         acl, ts, ts, _resolve_owner_tenant(db, owner, tenant_id)),
     )
     return _fetch_row(db, db.execute(
         "SELECT last_insert_rowid()"
@@ -224,12 +242,16 @@ def update_schedule(db, schedule_id: int, **fields) -> dict:
     else:
         next_fire = current["next_fire_at"]
 
+    new_tenant_id = fields.get("tenant_id", current.get("tenant_id") or 1)
+    if new_owner != current["owner"]:
+        new_tenant_id = _resolve_owner_tenant(
+            db, new_owner, fields.get("tenant_id"))
     db.execute(
         "UPDATE schedules SET owner = ?, source = ?, preset = ?, param = ?, "
         "fire_time = ?, enabled = ?, next_fire_at = ?, acl = ?, "
-        "updated_at = ? WHERE id = ?",
+        "updated_at = ?, tenant_id = ? WHERE id = ?",
         (new_owner, new_source, new_preset, new_param, new_fire_time,
-         new_enabled, next_fire, new_acl, ts, schedule_id),
+         new_enabled, next_fire, new_acl, ts, new_tenant_id, schedule_id),
     )
     return _fetch_row(db, schedule_id)
 

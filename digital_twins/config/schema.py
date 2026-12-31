@@ -96,6 +96,7 @@ _ALLOW_EMPTY: frozenset = frozenset({
     "embedding.endpoint", "embedding.api_key",
     "research.tavily_api_key", "research.serpapi_key", "research.searxng_url",
     "keycloak.base_url", "keycloak.admin_username", "keycloak.admin_password",
+    "logging.file",
 })
 
 # Knobs with an int type that aren't in the legacy DEFAULTS registry
@@ -108,6 +109,7 @@ _INT_KNOBS: frozenset = frozenset({
     "insights.gap_degree",
     "research.max_results",
     "keycloak.clock_leeway_s", "keycloak.jwks_cache_ttl_s",
+    "logging.max_bytes", "logging.backup_count",
 })
 
 EMBEDDING_DEVICES: tuple = ("auto", "cpu", "cuda")
@@ -317,7 +319,7 @@ def validate(cfg: dict) -> dict:
         "state_dir", "config_dir", "qdrant", "neo4j", "llm",
         "extraction", "pipeline", "insights",
         "embedding", "chunking", "scheduler", "sources",
-        "mcp", "web", "research", "keycloak",
+        "mcp", "web", "research", "keycloak", "logging",
     }
     out = {}
     for key, value in cfg.items():
@@ -338,7 +340,7 @@ def validate(cfg: dict) -> dict:
             out[key] = coerce(key, value)
         elif key in ("qdrant", "neo4j", "llm", "extraction", "pipeline",
                      "embedding", "chunking", "scheduler", "mcp", "web",
-                     "keycloak"):
+                     "keycloak", "logging"):
             if not isinstance(value, dict):
                 raise SchemaError(f"{key}: must be a mapping")
             # For sections not in the legacy DEFAULTS registry (mcp, web),
@@ -374,7 +376,7 @@ def validate(cfg: dict) -> dict:
     # every section with a default is always present, even when omitted
     for section_key in ("qdrant", "neo4j", "llm", "extraction", "pipeline",
                         "embedding", "chunking", "scheduler", "insights",
-                      "mcp", "web", "keycloak"):
+                      "mcp", "web", "keycloak", "logging"):
         out.setdefault(section_key, {})
         for sub, default in DEFAULTS.items():
             if sub.startswith(section_key + "."):

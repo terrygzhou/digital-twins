@@ -22,6 +22,8 @@ from . import stdio
 
 def main() -> None:
     cfg = load()
+    from ..log_setup import configure_logging
+    configure_logging(cfg)
     state_dir = _path(cfg["state_dir"])
     state_dir.mkdir(parents=True, exist_ok=True)
     db = connect(state_dir)

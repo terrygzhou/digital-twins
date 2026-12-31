@@ -193,6 +193,7 @@ def run_pipeline(
     owner: str | None = None,
     injected_sources: dict | None = None,
     channel_scope: list | None = None,
+    tenant_id: int = 1,
 ) -> RunSummary:
     """Run one ingestion pass over the enabled (or named) sources.
 
@@ -230,7 +231,15 @@ def run_pipeline(
     run_id = str(uuid.uuid4())
     built: list = []
     counts: dict = {}
-    start_audit_run(db, run_id, trigger=trigger, scheduled_by=scheduled_by)
+    # PL-11/PL-16: bind run + tenant context for the whole run (cleared
+    # in the finally below); audit rows carry the resolved tenant.
+    from digital_twins.log_setup import bind_log_context, clear_log_context
+    bind_log_context(tenant_id=tenant_id, run_id=run_id,
+                     trigger=trigger, source=None,
+                     caller=scheduled_by if scheduled_by != "system" else None,
+                     db=db)
+    start_audit_run(db, run_id, trigger=trigger, scheduled_by=scheduled_by,
+                    tenant_id=tenant_id)
     try:
         if not dry_run:
             # 008 US1 gate: hard dependencies, before any write. dry-run
@@ -353,7 +362,7 @@ def run_pipeline(
             # full-tree runs on this source so 2x contention cannot
             # stack.  The lock is released in the finally block.
             if not dry_run:
-                if not acquire_ingest_lock(db, name, run_id):
+                if not acquire_ingest_lock(db, name, run_id, tenant_id=tenant_id):
                     logger.warning(
                         "source %r: another run already holds the "
                         "ingest lock; skipping this source for run %s",
@@ -399,7 +408,7 @@ def run_pipeline(
                 sub = deduped_sub
                 if not sub:
                     for item in dropped_items:
-                        upsert_highwater(db, name, item.key, item.ts)
+                        upsert_highwater(db, name, item.key, item.ts, tenant_id=tenant_id)
                     continue
                 sub_points = []
                 sub_items: list = []          # de-duplicated item objects
@@ -448,7 +457,8 @@ def run_pipeline(
                         _upsert_graph(neo4j, name, sub_items, item_hash,
                                       channel_scope=channel_scope)
                         _run_extraction(cfg, neo4j, sub_items, item_hash,
-                                        run_id, name, db=db)
+                                        run_id, name, db=db,
+                                        tenant_id=tenant_id)
                     elif sub_idx == 0:
                         # preflight-optional-deps: Qdrant-only mode -
                         # Neo4j was unconfigured (soft dependency), so
@@ -458,9 +468,9 @@ def run_pipeline(
                             "skipping graph writes")
                 # Per-sub-batch highwater checkpoint (feature 019-A)
                 for item in sub_items:
-                    upsert_highwater(db, name, item.key, item.ts)
+                    upsert_highwater(db, name, item.key, item.ts, tenant_id=tenant_id)
                 for item in dropped_items:
-                    upsert_highwater(db, name, item.key, item.ts)
+                    upsert_highwater(db, name, item.key, item.ts, tenant_id=tenant_id)
                 # Progress log
                 logger.info(
                     "sub-batch %d/%d committed: %d points (source=%s)",
@@ -471,16 +481,17 @@ def run_pipeline(
         finish_audit_run(db, run_id, status, counts)
         # Release ingest locks held by this run (issue 5-A).
         for name2, _ in built:
-            release_ingest_lock(db, name2, run_id)
+            release_ingest_lock(db, name2, run_id, tenant_id=tenant_id)
         return RunSummary(run_id, counts, total_points, status)
     except Exception:
         finish_audit_run(db, run_id, "failed", counts)
         for name2, _ in built:
-            release_ingest_lock(db, name2, run_id)
+            release_ingest_lock(db, name2, run_id, tenant_id=tenant_id)
         raise
     finally:
         for _, source in built:
             source.close()
+        clear_log_context()
 
 
 def _upsert_graph(neo4j, channel: str, items, item_hash: dict,
@@ -584,6 +595,7 @@ def _run_extraction(
     run_id: str,
     channel: str,
     db=None,
+    tenant_id: int = 1,
 ) -> None:
     """Post-graph LLM extraction step (s4-entity-extraction).
 
@@ -699,13 +711,18 @@ def _run_extraction(
     if concurrency <= 1:
         results = [process_item(item) for item in items]
     else:
+        # PL-11: workers inherit the run's log context (contextvars do
+        # not cross ThreadPoolExecutor boundaries on their own).
+        import contextvars
+        run_context = contextvars.copy_context()
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
-            results = list(pool.map(process_item, items))
+            results = run_context.run(
+                lambda: list(pool.map(process_item, items)))
     for item_key, status, error in results:
         if db is not None:
             record_audit_item(
                 db, run_id, channel, item_key,
-                status=status, error=error)
+                status=status, error=error, tenant_id=tenant_id)
 
 
 def _run_image_extraction(
@@ -819,6 +836,7 @@ def heal_extraction(
     qdrant,
     neo4j,
     run_id: str,
+    tenant_id: int = 1,
 ) -> dict:
     """Targeted heal of failed graph extractions (019b, FR-3).
 
@@ -890,7 +908,8 @@ def heal_extraction(
                 record_audit_item(
                     db, run_id, source, key,
                     status="failed",
-                    error="no content in Qdrant payload for heal")
+                    error="no content in Qdrant payload for heal",
+                    tenant_id=tenant_id)
                 result["failed"] += 1
                 continue
             try:
@@ -910,11 +929,13 @@ def heal_extraction(
                     driver=neo4j,
                     cfg=extraction_cfg,
                 )
-                record_audit_item(db, run_id, source, key, status="ok")
+                record_audit_item(db, run_id, source, key, status="ok",
+                      tenant_id=tenant_id)
                 result["healed"] += 1
             except Exception as exc:  # noqa: BLE001 - per-item isolation
                 record_audit_item(
                     db, run_id, source, key,
-                    status="failed", error=str(exc))
+                    status="failed", error=str(exc),
+                    tenant_id=tenant_id)
                 result["failed"] += 1
     return result

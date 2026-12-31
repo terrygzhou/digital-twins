@@ -45,6 +45,11 @@ def pre_command() -> None:
         cfg = load()
     except ConfigError as exc:
         raise SystemExit(f"config error: {exc}")
+    try:
+        from digital_twins.log_setup import configure_logging
+        configure_logging(cfg)
+    except ValueError as exc:
+        raise SystemExit(f"config error: {exc}")
     state_dir = Path(cfg["state_dir"])
     if state_dir.is_dir():
         conn = connect(state_dir)
@@ -420,6 +425,12 @@ def run(source_names: tuple, max_items: int, dry_run: bool,
     db = connect(state_dir)
     try:
         migrate(db)
+        # PL-17: the --as account's tenant stamps the run (install when
+        # no --as, or when the account resolves to no tenant).
+        run_tenant_id = 1
+        if run_owner:
+            from digital_twins.accounts import account_tenant_id
+            run_tenant_id = account_tenant_id(db, run_owner) or 1
 
         from digital_twins.health import ServiceDependencyError
         from digital_twins.ingest.pipeline import (
@@ -445,7 +456,7 @@ def run(source_names: tuple, max_items: int, dry_run: bool,
             missing = source.prerequisites()
             if missing:
                 run_id = str(uuid.uuid4())
-                start_audit_run(db, run_id)
+                start_audit_run(db, run_id, tenant_id=run_tenant_id)
                 finish_audit_run(db, run_id, "failed", {})
                 click.echo(
                     f"fail-fast: source '{name}': "
@@ -492,7 +503,8 @@ def run(source_names: tuple, max_items: int, dry_run: bool,
                 max_items=max_items, dry_run=dry_run,
                 trigger=trigger, scheduled_by=scheduled_by,
                 owner=run_owner,
-                channel_scope=channel_scope)
+                channel_scope=channel_scope,
+                tenant_id=run_tenant_id)
         except PrerequisiteError as exc:
             click.echo(f"fail-fast: {exc}", err=True)
             raise SystemExit(2)
@@ -709,6 +721,8 @@ def serve(port: int, tick_seconds: float) -> None:
     run_serve).
     """
     cfg = load()
+    from digital_twins.log_setup import configure_logging
+    configure_logging(cfg)
 
     # 008 US1 AC3: hard service dependencies are gated at startup — a down
     # or misconfigured service exits non-zero and names the fix, before
@@ -791,6 +805,8 @@ def web(bind: str, port: int) -> None:
     """
     pre_command()
     cfg = load()
+    from digital_twins.log_setup import configure_logging
+    configure_logging(cfg)
     bind = bind if bind is not None else get(cfg, "web.bind")
     port = port if port is not None else int(get(cfg, "web.port"))
 
@@ -856,6 +872,8 @@ def serve_mcp(transport: str, port: int, host: str) -> None:
     across transports holds by construction.
     """
     cfg = load()
+    from digital_twins.log_setup import configure_logging
+    configure_logging(cfg)
     state_dir = Path(cfg["state_dir"])
     state_dir.mkdir(parents=True, exist_ok=True)
     db = connect(state_dir)
@@ -1546,7 +1564,8 @@ def account_list(as_user: str) -> None:
 def account_set_role(email: str, role: str, as_user: str) -> None:
     """Change an account's role (admin only; last-admin guard SC-002)."""
     from digital_twins.accounts import (
-        LastAdminError, get_role, require_capability, RoleDenied, set_role)
+        LastAdminError, account_tenant_id, get_role,
+        require_capability, RoleDenied, set_role)
 
     cfg = load()
     state_dir = Path(cfg["state_dir"])
@@ -1583,7 +1602,10 @@ def account_set_role(email: str, role: str, as_user: str) -> None:
         from digital_twins.state.models import start_audit_run, finish_audit_run
         import uuid
         run_id = f"set-role-{email}-{uuid.uuid4()}"
-        start_audit_run(db, run_id, trigger="manual", scheduled_by=caller_email)
+        start_audit_run(
+            db, run_id, trigger="manual",
+            scheduled_by=caller_email,
+            tenant_id=account_tenant_id(db, caller_email) or 1)
         finish_audit_run(db, run_id, "ok",
                          {"action": "set_role", "target": email,
                           "new_role": role})
@@ -1604,8 +1626,8 @@ def account_delete(email: str, as_user: str) -> None:
     ``ON DELETE CASCADE``.
     """
     from digital_twins.accounts import (
-        LastAdminError, delete_account, get_role,
-        require_capability, RoleDenied)
+        LastAdminError, account_tenant_id, delete_account,
+        get_role, require_capability, RoleDenied)
 
     cfg = load()
     state_dir = Path(cfg["state_dir"])
@@ -1642,7 +1664,10 @@ def account_delete(email: str, as_user: str) -> None:
         from digital_twins.state.models import start_audit_run, finish_audit_run
         import uuid
         run_id = f"delete-{email}-{uuid.uuid4()}"
-        start_audit_run(db, run_id, trigger="manual", scheduled_by=caller_email)
+        start_audit_run(
+            db, run_id, trigger="manual",
+            scheduled_by=caller_email,
+            tenant_id=account_tenant_id(db, caller_email) or 1)
         finish_audit_run(db, run_id, "ok",
                          {"action": "delete", "target": email})
         click.echo(f"deleted account `{email}`")

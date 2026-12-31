@@ -96,6 +96,8 @@ from digital_twins.tenant_service import (
 )
 
 
+logger = logging.getLogger(__name__)
+
 # The static-asset root: ``digital_twins/web/static/`` (C-2/R4).  The actual
 # assets (index.html / style.css) land in T020; until then the routes return
 # a clean JSON 404, which keeps the scaffold's contract testable.
@@ -354,7 +356,17 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         if caller is None:
             self._send_json(401, {"error": "unauthorized"})
             return
-        self._dispatch_rest(method, path, query, caller)
+        # PL-11: bind the caller's tenant for this request only.
+        from ..log_setup import bind_log_context, clear_log_context
+        with self.server._db_lock:
+            caller_tenant = _accounts_mod.account_tenant_id(
+                self.server.db, caller)
+        bind_log_context(tenant_id=caller_tenant, caller=caller,
+                         db=self.server.db)
+        try:
+            self._dispatch_rest(method, path, query, caller)
+        finally:
+            clear_log_context()
 
     def _dispatch_auth(self, method: str, path: str, query: str) -> None:
         if path == "/api/auth/signup" and method == "POST":
@@ -1264,6 +1276,9 @@ class _WebAppHandler(BaseHTTPRequestHandler):
                     channels=list((merged_cfg or {}).get(
                         "sources", {}).keys()))
                 channel_scope = scope
+            with self.server._db_lock:
+                caller_tenant = _accounts_mod.account_tenant_id(
+                    db, caller_email)
             summary = run_pipeline(
                 merged_cfg,
                 db,
@@ -1275,6 +1290,7 @@ class _WebAppHandler(BaseHTTPRequestHandler):
                 scheduled_by=caller_email,
                 owner=owner,
                 channel_scope=channel_scope,
+                tenant_id=caller_tenant or 1,
             )
         except _pipeline_mod.PrerequisiteError as exc:
             # The pipeline has already audited this run 'failed' before
@@ -1331,14 +1347,29 @@ class _WebAppHandler(BaseHTTPRequestHandler):
             limit = 10
         limit = max(1, min(limit, 100))
 
+        # PL-25/PL-26: visibility from (role, accounts.tenant_id), never
+        # role alone.  An admin in a non-install tenant sees only their
+        # own tenant's rows (``?tenant`` ignored); the install admin
+        # (tenant 1) sees all, narrowed by ``?tenant=N`` (invalid → 400).
+        with self.server._db_lock:
+            caller_tenant = _accounts_mod.account_tenant_id(
+                self.server.db, caller_email)
         tenant_id = None
-        if "tenant" in params:
+        if caller_tenant is not None and caller_tenant != 1:
+            tenant_id = caller_tenant
+        elif "tenant" in params:
             raw = (params.get("tenant") or [""])[0]
             try:
                 tenant_id = int(raw)
             except (TypeError, ValueError):
                 self._send_json(400, {"error": f"invalid tenant param '{raw}'"})
                 return
+            if tenant_id != 1:
+                # PL-29: an install admin viewing another tenant.
+                logger.info(
+                    "audit.cross_tenant_view: caller=%s target_tenant=%s",
+                    caller_email, tenant_id,
+                    extra={"caller": caller_email, "tenant_id": tenant_id})
 
         with self.server._db_lock:
             if tenant_id is not None:

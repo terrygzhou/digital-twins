@@ -118,7 +118,7 @@ def test_happy_path_injects_one_shot_source(tmp_path, monkeypatch):
                           source_names=None, max_items=None, dry_run=False,
                           trigger="manual", scheduled_by="system",
                           owner=None, injected_sources=None,
-                          channel_scope=None):
+                          channel_scope=None, tenant_id=1):
         captured["source_names"] = source_names
         captured["injected"] = injected_sources
         captured["trigger"] = trigger
@@ -155,7 +155,7 @@ def test_service_token_caller_label_is_tenant_id(tmp_path, monkeypatch):
                           source_names=None, max_items=None, dry_run=False,
                           trigger="manual", scheduled_by="system",
                           owner=None, injected_sources=None,
-                          channel_scope=None):
+                          channel_scope=None, tenant_id=1):
         captured["scheduled_by"] = scheduled_by
         captured["owner"] = owner
         return _run_summary()
@@ -187,7 +187,7 @@ def test_tenant_collection_bound_into_pipeline_config(tmp_path, monkeypatch):
                           source_names=None, max_items=None, dry_run=False,
                           trigger="manual", scheduled_by="system",
                           owner=None, injected_sources=None,
-                          channel_scope=None):
+                          channel_scope=None, tenant_id=1):
         captured["collection"] = (cfg.get("qdrant") or {}).get("collection")
         return _run_summary()
 
@@ -214,7 +214,7 @@ def test_defaults_source_folder_and_recursive(tmp_path, monkeypatch):
                           source_names=None, max_items=None, dry_run=False,
                           trigger="manual", scheduled_by="system",
                           owner=None, injected_sources=None,
-                          channel_scope=None):
+                          channel_scope=None, tenant_id=1):
         captured["injected"] = injected_sources
         return _run_summary()
 

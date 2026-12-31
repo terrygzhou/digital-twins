@@ -69,16 +69,16 @@ def db_v4(tmp_path):
 
 def test_schema_version_is_7():
     """028 bumped SCHEMA_VERSION from 6 to 7 (research_runs table)."""
-    assert SCHEMA_VERSION == 8
+    assert SCHEMA_VERSION == 9
 
 
 def test_migrate_brings_v4_to_v7(db_v4):
     """migrate() on a v4 DB applies v6, v7 then v8, landing at user_version=8."""
     migrate(db_v4)
-    assert db_v4.execute("PRAGMA user_version").fetchone()[0] == 8
-    # Idempotent on an already-7 DB.
+    assert db_v4.execute("PRAGMA user_version").fetchone()[0] == 9
+    # Idempotent on an already-9 DB.
     migrate(db_v4)
-    assert db_v4.execute("PRAGMA user_version").fetchone()[0] == 8
+    assert db_v4.execute("PRAGMA user_version").fetchone()[0] == 9
 
 
 # --- tenants ------------------------------------------------------------------
