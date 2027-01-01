@@ -1,0 +1,24 @@
+{
+  "project_id": "f119692f-b2e0-4751-831e-82129fb78afc",
+  "project_title": "Digital-twins",
+  "project_description": "digital-twins is an environment-portable, multi-user knowledge-base (KB) ingestion toolkit. It packages a scheduled ingestion pipeline — layered config, fail-fast named sources, deterministic dedup-safe ingest — into user-supplied Qdrant + Neo4j stores via an OpenAI-compatible LLM + embedding endpoint.\n\nKey properties:\n\n- **Deployable package**: PyPI distribution `digital-twins-kb`, CLI `digital-twins`. Installed via a remote one-liner installer or by hand (Python ≥ 3.11); the `digital-twins setup` wizard detects backends (bundled local Docker stack or per-service cloud endpoints), initializes the store, and creates the first admin account.\n- **Agent-first access (MCP)**: 12 machine-callable MCP tools (6 scheduler: schedule list/create/update/delete/run + run history; 6 KB: search, chat, ingest, folder ingest, health, extraction heal) with JSON-Schema input schemas, role gating, and personal-token auth, so any MCP-capable agent can drive the full surface.\n- **Environment decoupling**: no host hard-coding — config via layered `kb.local.yml` / `KB_*` env vars; config and state live in separate dirs.\n\nBuilt spec-driven per `specs/` (see AGENTS.md for sources of truth). Repo: https://github.com/terrygzhou/digital-twins",
+  "resources": [
+    {
+      "id": "319d196a-ef13-4ba6-8635-2600a96ae528",
+      "resource_type": "github_repo",
+      "resource_ref": {
+        "url": "https://github.com/terrygzhou/digital-twins"
+      }
+    },
+    {
+      "id": "8c0bc5f8-cb19-4660-a1f0-f05352eebdfc",
+      "resource_type": "local_directory",
+      "resource_ref": {
+        "daemon_id": "01a18eda-62f3-76ed-9bb6-30a64a232a89",
+        "local_path": "/home/terry/projects/digital-twins",
+        "execution_mode": "worktree"
+      },
+      "label": "digital-twins (terry checkout)"
+    }
+  ]
+}

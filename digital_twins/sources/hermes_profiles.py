@@ -26,7 +26,10 @@ messages excluded) and truncate at 8000 chars via the shared build_content.
 
 from __future__ import annotations
 
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -104,8 +107,9 @@ class HermesProfilesSource(Source):
             try:
                 db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
             except sqlite3.Error as e:
-                print(f"[hermesprofiles] profile '{profile}': open failed: {e}",
-                      flush=True)
+                logger.warning(
+                    "source.hermesprofiles_open_failed: profile %r: open failed: %s",
+                    profile, e)
                 continue
             try:
                 sessions = db.execute(
@@ -137,12 +141,14 @@ class HermesProfilesSource(Source):
                     )
             except sqlite3.Error as e:
                 # One bad profile must not kill the whole run.
-                print(f"[hermesprofiles] profile '{profile}': db error: {e}",
-                      flush=True)
+                logger.warning(
+                    "source.hermesprofiles_db_error: profile %r: db error: %s",
+                    profile, e)
             finally:
                 db.close()
-            print(f"[hermesprofiles] profile '{profile}': {n} session(s) yielded",
-                  flush=True)
+            logger.info(
+                "source.hermesprofiles_yielded: profile %r: %d session(s) yielded",
+                profile, n)
 
 
 def make_source(entry: dict) -> Source:

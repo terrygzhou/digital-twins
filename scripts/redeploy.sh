@@ -187,7 +187,9 @@ if docker inspect "$NAME" >/dev/null 2>&1; then
 fi
 
 echo "== starting new $NAME =="
+# PL-20: bounded log driver (json-file 20m x 5 = 100 MiB).
 docker run -d --name "$NAME" --network host --restart=unless-stopped \
+  --log-opt max-size=20m --log-opt max-file=5 \
   "${ENV_ARGS[@]}" "${MAIL_ARGS[@]}" "${MOUNTS[@]}" \
   "$IMAGE" serve-mcp --transport http --port 8770
 

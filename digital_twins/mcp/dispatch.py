@@ -24,6 +24,9 @@ The role-gate and owner-scope logic is what T009/T010 test.
 from __future__ import annotations
 
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 import os
 import threading
 import uuid
@@ -175,6 +178,7 @@ def _kb_schedule_create_body(ctx: MCPContext, args: dict) -> dict:
             param=param,
             fire_time=fire_time,
             acl=acl,
+            tenant_id=getattr(ctx, "caller_tenant_id", None),
         )
     except ValueError as exc:
         # Map the 002 preset/param validation errors to the R4 error codes.
@@ -358,8 +362,8 @@ def _resolve_neo4j_driver(config):
     user = get(config, "neo4j.user")
     password = get(config, "neo4j.password")
     if not (url and user and password):
-        logging.warning(
-            "kb_ingest: neo4j.url/user/password not fully configured "
+        logger.warning(
+            "ingest.qdrant_only_unconfigured: neo4j.url/user/password not fully configured "
             "— proceeding Qdrant-only (no graph writes)")
         return None
 
@@ -380,8 +384,8 @@ def _resolve_neo4j_driver(config):
     except Exception:
         if isolated:
             raise
-        logging.warning(
-            "kb_ingest: Neo4j driver construction failed — "
+        logger.warning(
+            "ingest.qdrant_only_driver_failed: Neo4j driver construction failed — "
             "proceeding Qdrant-only (no graph writes)", exc_info=True)
         return None
 
@@ -465,6 +469,12 @@ def _caller_label(ctx: MCPContext) -> str:
     return ctx.caller_email or f"tenant-{getattr(ctx, 'caller_tenant_id', None) or 1}"
 
 
+
+def _caller_tenant_id(ctx: MCPContext) -> int:
+    """The caller's resolved tenant (PL-17): caller_tenant_id, else install."""
+    return getattr(ctx, "caller_tenant_id", None) or 1
+
+
 def _kb_schedule_run_body(ctx: MCPContext, args: dict) -> dict:
     """Trigger a pipeline run for the target schedule (research D4).
 
@@ -537,6 +547,7 @@ def _kb_schedule_run_body(ctx: MCPContext, args: dict) -> dict:
             scheduled_by=_caller_label(ctx),
             owner=owner,
             channel_scope=channel_scope,
+            tenant_id=schedule.get("tenant_id") or _caller_tenant_id(ctx),
         )
     except Exception as exc:
         # The pipeline writes its own `failed` audit row on the exception
@@ -1489,6 +1500,7 @@ def _kb_ingest_body(ctx: MCPContext, args: dict) -> dict:
             scheduled_by=_caller_label(ctx),
             owner=_caller_label(ctx),
             channel_scope=channel_scope,
+            tenant_id=_caller_tenant_id(ctx),
         )
     except _pipeline_mod.PrerequisiteError as exc:
         # The pipeline writes its own `failed` audit row on the
@@ -1690,6 +1702,7 @@ def _kb_ingest_folder_body(ctx: MCPContext, args: dict) -> dict:
             owner=_caller_label(ctx),
             injected_sources={source_name: source},
             channel_scope=channel_scope,
+            tenant_id=_caller_tenant_id(ctx),
         )
     except PrerequisiteError as exc:
         # The pipeline writes its own `failed` audit row on the
@@ -1897,7 +1910,8 @@ def _kb_extraction_heal_body(ctx: MCPContext, args: dict) -> dict:
     try:
         qdrant = qdrant_factory()
         result = _pipeline_mod.heal_extraction(
-            merged_cfg, ctx.db, qdrant, neo4j_driver, run_id)
+            merged_cfg, ctx.db, qdrant, neo4j_driver, run_id,
+            tenant_id=_caller_tenant_id(ctx))
     except Exception as exc:
         return {
             "ok": False,
@@ -2067,6 +2081,18 @@ TOOL_BODIES: dict[str, Callable[..., dict]] = {
 # ---------------------------------------------------------------------------
 
 def dispatch(ctx: MCPContext, tool_name: str, args: dict) -> dict:
+    """Execute an MCP tool call, binding log context for the call (PL-11)."""
+    from ..log_setup import bind_log_context, clear_log_context
+    bind_log_context(
+        tenant_id=getattr(ctx, "caller_tenant_id", None),
+        caller=ctx.caller_email, db=getattr(ctx, "db", None))
+    try:
+        return _dispatch_impl(ctx, tool_name, args)
+    finally:
+        clear_log_context()
+
+
+def _dispatch_impl(ctx: MCPContext, tool_name: str, args: dict) -> dict:
     """Execute an MCP tool call.
 
     Parameters
@@ -2205,7 +2231,8 @@ def _fetch_schedule(db, schedule_id: int) -> dict | None:
         return None
     # Map to the same column order as scheduler.schedules._COLUMNS.
     columns = ("id", "owner", "source", "preset", "param", "fire_time",
-               "enabled", "next_fire_at", "acl", "created_at", "updated_at")
+               "enabled", "next_fire_at", "acl", "created_at", "updated_at",
+               "tenant_id")
     if hasattr(row, "keys"):
         return {col: row[col] for col in columns}
     return dict(zip(columns, row))

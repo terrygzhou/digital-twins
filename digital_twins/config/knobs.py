@@ -25,6 +25,7 @@ GROUP_PIPELINE = "Pipeline"
 GROUP_INSIGHTS = "Insights"
 GROUP_RESEARCH = "Deep Research"
 GROUP_KEYCLOAK = "Keycloak"
+GROUP_LOGGING = "Logging"
 
 # --- registry ------------------------------------------------------------------
 #
@@ -420,6 +421,49 @@ KNOBS: dict[str, dict] = {
     "keycloak.jwks_cache_ttl_s": {
         "type": "int", "default": 300,
         "env": "KB_KEYCLOAK__JWKS_CACHE_TTL_S", "group": GROUP_KEYCLOAK,
+    },
+
+    # --- Logging (platform-logging PL-01: one definition, install-global) ---
+    "logging.level": {
+        "type": "str",
+        "default": "INFO",
+        "env": "KB_LOGGING__LEVEL",
+        "group": GROUP_LOGGING,
+        "doc": "Root log level: DEBUG/INFO/WARNING/ERROR/CRITICAL. "
+               "Filters, not just tags — the level applies to every module.",
+    },
+    "logging.format": {
+        "type": "str",
+        "default": "json",
+        "env": "KB_LOGGING__FORMAT",
+        "group": GROUP_LOGGING,
+        "doc": "Log line format: 'json' (default, one JSON object per line) "
+               "or 'console' (human-readable debugging override).",
+    },
+    "logging.file": {
+        "type": "str",
+        "default": "",
+        "env": "KB_LOGGING__FILE",
+        "group": GROUP_LOGGING,
+        "doc": "Optional rotating log file path (e.g. logs/app.jsonl). "
+               "Empty (default) = stderr only; when set the file replaces "
+               "the stderr handler (no duplicate lines).",
+    },
+    "logging.max_bytes": {
+        "type": "int",
+        "default": 10_000_000,
+        "env": "KB_LOGGING__MAX_BYTES",
+        "group": GROUP_LOGGING,
+        "doc": "RotatingFileHandler rollover threshold when logging.file "
+               "is set (default 10 MB).",
+    },
+    "logging.backup_count": {
+        "type": "int",
+        "default": 3,
+        "env": "KB_LOGGING__BACKUP_COUNT",
+        "group": GROUP_LOGGING,
+        "doc": "Number of rotated backups kept when logging.file is set "
+               "(default 3, so at most 4 files).",
     },
 
     # --- Sources (per built-in source: enabled / max_items / timeout_s) ---

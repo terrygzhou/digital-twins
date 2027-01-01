@@ -507,6 +507,28 @@ def _rebuild_child_fk(conn, table: str) -> None:
             "ON sessions(session_token)")
 
 
+# --- platform-logging schedules.tenant_id (v9) ------------------------------
+
+def apply_v9(conn) -> None:
+    """Apply the v9 schedules.tenant_id schema (platform-logging PL-30).
+
+    Additive: ``schedules.tenant_id INTEGER NOT NULL DEFAULT 1`` via the
+    guarded ``_add_column_if_missing`` helper, then backfill each
+    schedule from its owner's account using the ``account_tenant_id``
+    rule (Keycloak-mirrored row preferred, else lowest tenant id,
+    unresolved owner → 1).  Idempotent: the column guard makes a
+    re-run a no-op and the backfill re-stamps the same values.
+    """
+    _add_column_if_missing(conn, "schedules", "tenant_id")
+    from ..accounts import account_tenant_id
+    for owner, in conn.execute(
+            "SELECT DISTINCT owner FROM schedules").fetchall():
+        tenant_id = account_tenant_id(conn, owner) or 1
+        conn.execute(
+            "UPDATE schedules SET tenant_id = ? WHERE owner = ?",
+            (tenant_id, owner))
+
+
 # --- highwater (resumability, NFR-9) --------------------------------------
 
 def upsert_highwater(conn, source: str, item_key: str, last_key: str,
@@ -560,17 +582,19 @@ def finish_audit_run(conn, run_id: str, status: str, per_source_counts=None) -> 
 
 
 def record_audit_item(conn, run_id: str, source: str, item_key: str,
-                      status: str, error: str | None = None) -> None:
+                      status: str, error: str | None = None,
+                      tenant_id: int = 1) -> None:
     """Write one row to audit_items (issue 4-A failure ledger).
 
     Called from the pipeline when an item's extraction or write fails.
     Status is 'ok' or 'failed'.  The row is queryable for
-    targeted re-ingest and coverage diagnostics.
+    targeted re-ingest and coverage diagnostics.  ``tenant_id`` (PL-16)
+    stamps the run's tenant; default 1 keeps install callers unchanged.
     """
     conn.execute(
-        "INSERT INTO audit_items (run_id, source, item_key, status, error, ts) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (run_id, source, item_key, status, error, _now()),
+        "INSERT INTO audit_items (run_id, source, item_key, status, error,"
+        " ts, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (run_id, source, item_key, status, error, _now(), tenant_id),
     )
     conn.commit()
 

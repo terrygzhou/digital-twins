@@ -123,7 +123,7 @@ def run_research(
         )
         db.commit()
         logger.warning(
-            "deep-research provider not configured for topic %r: %s",
+            "research.provider_unconfigured: deep-research provider not configured for topic %r: %s",
             topic, error_msg,
         )
         return {
@@ -147,7 +147,7 @@ def run_research(
             (run_id, topic, provider_name, created_at, finished_at, error_msg),
         )
         db.commit()
-        logger.warning("deep-research provider failure for topic %r: %s",
+        logger.error("research.provider_failed: deep-research provider failure for topic %r: %s",
                        topic, error_msg)
         return {
             "run_id": run_id,
@@ -168,7 +168,7 @@ def run_research(
         answer = llm.complete(prompt)
     except Exception as exc:
         llm_error = f"llm synthesis failed: {type(exc).__name__}: {exc}"
-        logger.warning("deep-research LLM synthesis failed for topic %r: %s",
+        logger.error("research.synthesis_failed: deep-research LLM synthesis failed for topic %r: %s",
                        topic, llm_error)
         # Still return the raw results as a fallback answer
         answer = "\n".join(
@@ -181,7 +181,7 @@ def run_research(
         try:
             ingested_point_ids = _ingest_sources(cfg, db, results, topic)
         except Exception as exc:
-            logger.warning("deep-research KB ingestion failed: %s", exc)
+            logger.error("research.ingest_failed: deep-research KB ingestion failed: %s", exc)
             # Ingestion failure is non-fatal for the research result
 
     # --- 4. Persist the run -----------------------------------------------

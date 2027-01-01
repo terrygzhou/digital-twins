@@ -132,12 +132,12 @@ def _extract_standalone(
         raw = path.read_bytes()
     except OSError as exc:
         logger.warning(
-            "image extraction: cannot read %r: %s", path, exc)
+            "image.unreadable: image extraction: cannot read %r: %s", path, exc)
         return []
     if len(raw) > max_bytes:
         # FR-7: per-item drop (image_too_large), not a run abort.
         logger.warning(
-            "image extraction: %s is %d bytes (cap %d) — dropped "
+            "image.too_large: image extraction: %s is %d bytes (cap %d) — dropped "
             "(image_too_large)",
             path.name, len(raw), max_bytes)
         return []
@@ -174,14 +174,14 @@ def _extract_pdf(
         from pypdf import PdfReader
     except ImportError:
         logger.warning(
-            "image extraction: pypdf not installed — cannot extract "
+            "image.pypdf_missing: image extraction: pypdf not installed — cannot extract "
             "embedded PDF images")
         return []
 
     try:
         reader = PdfReader(str(path))
     except Exception as exc:
-        logger.warning("image extraction: pypdf failed on %r: %s",
+        logger.error("image.pypdf_failed: image extraction: pypdf failed on %r: %s",
                        path, exc)
         return []
 
@@ -200,7 +200,7 @@ def _extract_pdf(
                 continue
             if len(raw) > max_bytes:
                 logger.warning(
-                    "image extraction: embedded image on page %d of %s "
+                    "image.embedded_too_large: image extraction: embedded image on page %d of %s "
                     "is %d bytes (cap %d) — dropped (image_too_large)",
                     page_num, path.name, len(raw), max_bytes)
                 continue
@@ -245,7 +245,7 @@ def caption_image(
     if not endpoint:
         # No endpoint → caption stays None, image still stored (FR-8).
         logger.warning(
-            "image caption: llm.endpoint not configured — "
+            "image.caption_unconfigured: image caption: llm.endpoint not configured — "
             "image_caption will be null for this image")
         return
     try:
@@ -265,5 +265,5 @@ def caption_image(
     except Exception as exc:
         # FR-8: caption failure degrades to None + warning.
         logger.warning(
-            "image caption failed (image still stored): %s", exc)
+            "image.caption_failed: image caption failed (image still stored): %s", exc)
         ext.caption = None
