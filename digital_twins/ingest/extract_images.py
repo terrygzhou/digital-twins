@@ -131,12 +131,12 @@ def _extract_standalone(
     try:
         raw = path.read_bytes()
     except OSError as exc:
-        logger.warning(
+        logger.error(
             "image.unreadable: image extraction: cannot read %r: %s", path, exc)
         return []
     if len(raw) > max_bytes:
         # FR-7: per-item drop (image_too_large), not a run abort.
-        logger.warning(
+        logger.debug(
             "image.too_large: image extraction: %s is %d bytes (cap %d) — dropped "
             "(image_too_large)",
             path.name, len(raw), max_bytes)
@@ -199,7 +199,7 @@ def _extract_pdf(
             if raw is None or raw == b"":
                 continue
             if len(raw) > max_bytes:
-                logger.warning(
+                logger.error(
                     "image.embedded_too_large: image extraction: embedded image on page %d of %s "
                     "is %d bytes (cap %d) — dropped (image_too_large)",
                     page_num, path.name, len(raw), max_bytes)
@@ -264,6 +264,6 @@ def caption_image(
         ext.caption = client(prompt)
     except Exception as exc:
         # FR-8: caption failure degrades to None + warning.
-        logger.warning(
+        logger.error(
             "image.caption_failed: image caption failed (image still stored): %s", exc)
         ext.caption = None

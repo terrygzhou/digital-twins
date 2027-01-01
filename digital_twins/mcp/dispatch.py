@@ -384,7 +384,7 @@ def _resolve_neo4j_driver(config):
     except Exception:
         if isolated:
             raise
-        logger.warning(
+        logger.error(
             "ingest.qdrant_only_driver_failed: Neo4j driver construction failed — "
             "proceeding Qdrant-only (no graph writes)", exc_info=True)
         return None

@@ -128,6 +128,21 @@ class _ContextFilter(logging.Filter):
         return True
 
 
+# EYWA-438 T-7 (FR-7 / AC-7.1): formatter-level truncation guard. The cap
+# bounds message length; sentinel absence additionally rests on the named
+# high-risk call sites logging paths/ids/counts only (design §2.6).
+_MESSAGE_CAP = 200
+_TRUNCATED_MARKER = "…[truncated]"
+
+
+def _truncate_message(message: str) -> str:
+    """Cap ``message`` at 200 characters total, marking truncation."""
+    if len(message) <= _MESSAGE_CAP:
+        return message
+    keep = _MESSAGE_CAP - len(_TRUNCATED_MARKER)
+    return message[:keep] + _TRUNCATED_MARKER
+
+
 class _JsonFormatter(logging.Formatter):
     """One JSON object per line: schema + context + message (PL-10)."""
 
@@ -140,7 +155,7 @@ class _JsonFormatter(logging.Formatter):
             "logger": record.name,
             "event": _event_from(record),
             "service": "digital-twins",
-            "message": record.getMessage(),
+            "message": _truncate_message(record.getMessage()),
         }
         for name in _CONTEXT_FIELDS:
             payload[name] = getattr(record, name, None)
@@ -166,7 +181,7 @@ class _ConsoleFormatter(logging.Formatter):
             f"{stamp} {record.levelname} {record.name} "
             f"{_event_from(record)}"
             + (f" [{context}]" if context else "")
-            + f": {record.getMessage()}"
+            + f": {_truncate_message(record.getMessage())}"
         )
         if record.exc_info:
             base += "\n" + self.formatException(record.exc_info)

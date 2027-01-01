@@ -69,7 +69,7 @@ class ImapMailSource(Source):
             if status != "OK":
                 # Never swallow IMAP failures silently: a transient NO/BAD here
                 # looked identical to "no new mail" (yahoo: 0 items, run ok).
-                logger.warning(
+                logger.error(
                     "source.imap_unseen_failed: %s UNSEEN search failed: "
                     "status=%r", self.name, status)
                 return

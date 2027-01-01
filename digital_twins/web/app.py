@@ -1233,7 +1233,7 @@ class _WebAppHandler(BaseHTTPRequestHandler):
             except Exception:
                 if isolated:
                     raise
-                logger.warning(
+                logger.error(
                     "web.qdrant_only_driver_failed: web ingest: Neo4j driver construction failed — "
                     "proceeding Qdrant-only (no graph writes)",
                     exc_info=True)

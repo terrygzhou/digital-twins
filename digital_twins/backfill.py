@@ -288,7 +288,7 @@ def backfill_neo4j_cross_db(driver: Any,
     except Exception as exc:
         # On Community, the driver will not accept database= for a
         # non-existent DB — that is the no-op path.
-        logger.warning(
+        logger.error(
             "backfill.cross_db_unavailable: backfill_neo4j_cross_db: cross-DB copy unavailable "
             "(%s) — assuming Community Edition no-op", exc,
         )

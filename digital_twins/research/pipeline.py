@@ -122,7 +122,7 @@ def run_research(
             (run_id, topic, provider_name, created_at, finished_at, error_msg),
         )
         db.commit()
-        logger.warning(
+        logger.error(
             "research.provider_unconfigured: deep-research provider not configured for topic %r: %s",
             topic, error_msg,
         )

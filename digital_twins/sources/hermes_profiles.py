@@ -107,7 +107,7 @@ class HermesProfilesSource(Source):
             try:
                 db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
             except sqlite3.Error as e:
-                logger.warning(
+                logger.error(
                     "source.hermesprofiles_open_failed: profile %r: open failed: %s",
                     profile, e)
                 continue
@@ -141,7 +141,7 @@ class HermesProfilesSource(Source):
                     )
             except sqlite3.Error as e:
                 # One bad profile must not kill the whole run.
-                logger.warning(
+                logger.error(
                     "source.hermesprofiles_db_error: profile %r: db error: %s",
                     profile, e)
             finally:

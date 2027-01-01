@@ -173,7 +173,7 @@ def _existing_chunk_hashes(client, coll: str, hashes) -> set:
             if offset is None:
                 break
     except Exception:
-        logger.warning("ingest.dedup_lookup_failed: chunk dedup lookup failed; ingesting without dedup",
+        logger.error("ingest.dedup_lookup_failed: chunk dedup lookup failed; ingesting without dedup",
                        exc_info=True)
         return set()
     return found
@@ -696,7 +696,7 @@ def _run_extraction(
             )
             return item.key, "ok", None
         except Exception as exc:  # noqa: BLE001 - per-item isolation
-            logger.warning(
+            logger.error(
                 "ingest.extraction_failed: entity extraction failed for item %r in channel %r: %s",
                 item.key, channel, exc)
             return item.key, "failed", str(exc)
@@ -787,7 +787,7 @@ def _run_image_extraction(
         try:
             ex = _extract_images(path, ext, cfg, img_cfg["max_bytes"])
         except Exception as exc:  # noqa: BLE001 - per-item isolation
-            logger.warning(
+            logger.error(
                 "ingest.image_extraction_failed: image extraction failed for %r: %s", path, exc)
             continue
 

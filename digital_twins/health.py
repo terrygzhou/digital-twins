@@ -380,7 +380,7 @@ def preflight(cfg) -> list:
                     "preflight.service_skipped: preflight: service %s is %s — skipping (Qdrant-only "
                     "mode)", res.endpoint, res.status)
                 continue
-            logger.warning(
+            logger.error(
                 "preflight.service_unhealthy: preflight: service %s is %s: %s", res.endpoint, res.status,
                 res.remediation)
             raise ServiceDependencyError(res.endpoint, res.status,
