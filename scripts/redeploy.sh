@@ -87,6 +87,9 @@ echo "gemini db: $GEMINI_DB"
 # container (inspected 2026-12-28), with secrets sourced as noted above.
 ENV_ARGS=(
   -e KB_STATE_DIR=/data
+  # Persistent JSON log file in the state volume (survives redeploys;
+  # stderr/docker logs still carry the same stream). Rotated 10 MB x 3.
+  -e KB_LOGGING__FILE=/data/logs/digital-twins.jsonl
   -e KB_QDRANT__URL=http://127.0.0.1:6333
   -e KB_NEO4J__URL=bolt://127.0.0.1:7687
   # 029: authenticate MCP/web callers against the idp-infra Keycloak

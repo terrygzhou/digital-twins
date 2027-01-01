@@ -156,11 +156,19 @@ def _build_handler_cls(db, service_account_email: str,
             duration_ms = round((time.monotonic() - started) * 1000, 1) \
                 if started is not None else 0.0
             path_only = urllib.parse.urlsplit(self.path).path
+            # dispatch() clears the contextvars before _send runs, so
+            # fall back to the tenant/caller resolved at the auth gate
+            # (stored on self); explicit extras win over the filter.
+            extra = {"event": "http.request", "method": self.command,
+                     "path": path_only, "status": status,
+                     "duration_ms": duration_ms}
+            for key in ("tenant_id", "tenant_slug", "caller"):
+                value = getattr(self, f"_request_{key}", None)
+                if value is not None:
+                    extra[key] = value
             logger.info(
                 "http.request: %s %s -> %s", self.command, path_only, status,
-                extra={"event": "http.request", "method": self.command,
-                       "path": path_only, "status": status,
-                       "duration_ms": duration_ms})
+                extra=extra)
 
         def log_message(self, fmt: str, *args) -> None:  # noqa: A003
             pass
@@ -252,6 +260,15 @@ def _build_handler_cls(db, service_account_email: str,
                                          "error": {"code": "forbidden",
                                                    "message": "account no longer exists"}})
                         return
+
+            # Remember the resolved caller for log_request: dispatch()
+            # clears the contextvars before _send, so the http.request
+            # record would otherwise lose the tenant.
+            from ..log_setup import tenant_slug_for
+            self._request_tenant_id = caller_tenant_id
+            self._request_tenant_slug = tenant_slug_for(
+                db, caller_tenant_id)
+            self._request_caller = caller_email
 
             try:
                 request = json.loads(raw.decode("utf-8")) if raw else None

@@ -2,9 +2,13 @@
 
 ``configure_logging(cfg)`` reads only the ``logging.*`` knobs from the
 resolved config (no ``os.environ`` reads of its own), validates them
-fail-fast, and installs a single handler on the root logger: stderr by
-default (stdout stays free for the MCP stdio protocol and ``click.echo``
-output), or a ``RotatingFileHandler`` when ``logging.file`` is set.
+fail-fast, and installs handlers on the root logger: always stderr
+(stdout stays free for the MCP stdio protocol and ``click.echo``
+output), plus a ``RotatingFileHandler`` when ``logging.file`` is set.
+The file sink is *in addition to* stderr, so the stream survives in
+both places: ``docker logs`` for live watching and a persistent file
+(e.g. ``/data/logs/app.jsonl`` in the state volume) that outlives a
+container recreate.
 
 Context (tenant / caller / run) is carried in ``contextvars`` and injected
 into every record by a ``logging.Filter``, so every module logger shares
@@ -15,6 +19,12 @@ clear in ``try/finally`` so a tenant never leaks into the next request.
 ``contextvars`` propagate into ``ThreadPoolExecutor`` workers only when
 the pool is run inside ``copy_context()`` — ``run_pipeline``'s extraction
 fan-out does that.
+
+Noisy third-party libraries (``httpx``, ``qdrant_client``, ``httpcore``,
+``urllib3``) log one INFO line per HTTP call; left at the root level they
+would crowd out the platform's own events and burn the rotation budget.
+They get a floor of ``WARNING`` unless the root level is ``DEBUG``, in
+which case their detail is wanted too.
 
 Event discipline (PL-08/PL-10): call sites log a dotted event name first
 (``ingest.chunk_dedup_failed: ...``); the JSON formatter lifts the event
@@ -36,6 +46,8 @@ _LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 _FORMATS = ("json", "console")
 _CONTEXT_FIELDS = ("tenant_id", "tenant_slug", "run_id", "trigger",
                    "source", "caller", "request_id")
+# Third-party loggers that emit one INFO line per HTTP call.
+_NOISY_LIBRARIES = ("httpx", "qdrant_client", "httpcore", "urllib3")
 
 _tenant_id: contextvars.ContextVar = contextvars.ContextVar(
     "dt_log_tenant_id", default=None)
@@ -200,14 +212,15 @@ def _as_int(name: str, value) -> int:
             f"logging.{name}: must be an integer, got {value!r}") from None
 
 
-def configure_logging(cfg: dict | None = None) -> logging.Handler:
-    """Install the one root handler for ``cfg``'s ``logging.*`` knobs.
+def configure_logging(cfg: dict | None = None) -> list[logging.Handler]:
+    """Install the root handlers for ``cfg``'s ``logging.*`` knobs.
 
     Idempotent: previously installed managed handlers are removed (and
     closed) before the new one is added, so a second call replaces rather
     than duplicates.  Handlers owned by pytest's ``caplog`` or third
     parties are left alone.  Invalid ``level`` / ``format`` raise
-    ``ValueError`` naming the knob.
+    ``ValueError`` naming the knob.  Returns the installed handlers
+    (stderr first, then the file handler when ``logging.file`` is set).
     """
     cfg = cfg or {}
     level_raw = get(cfg, "logging.level") or "INFO"
@@ -235,19 +248,25 @@ def configure_logging(cfg: dict | None = None) -> logging.Handler:
 
     formatter = (_JsonFormatter() if fmt == "json"
                  else _ConsoleFormatter())
+    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stderr)]
     if log_file:
         path = Path(str(log_file)).expanduser()
         if path.parent and str(path.parent) not in ("", "."):
             path.parent.mkdir(parents=True, exist_ok=True)
-        handler: logging.Handler = logging.handlers.RotatingFileHandler(
+        handlers.append(logging.handlers.RotatingFileHandler(
             path, mode="a", maxBytes=max_bytes, backupCount=backup_count,
-            encoding="utf-8")
-    else:
-        handler = logging.StreamHandler(sys.stderr)
-    handler.setLevel(level)
-    handler.setFormatter(formatter)
-    handler.addFilter(_ContextFilter())
-    handler._dt_managed = True  # type: ignore[attr-defined]
-    root.addHandler(handler)
+            encoding="utf-8"))
+    for handler in handlers:
+        handler.setLevel(level)
+        handler.setFormatter(formatter)
+        handler.addFilter(_ContextFilter())
+        handler._dt_managed = True  # type: ignore[attr-defined]
+        root.addHandler(handler)
     root.setLevel(level)
-    return handler
+    # Noisy per-call libraries: WARNING floor, except at DEBUG where
+    # their detail is wanted.  Re-set every call so a level change
+    # (INFO -> DEBUG) takes effect without a restart.
+    noisy_level = logging.DEBUG if level == "DEBUG" else logging.WARNING
+    for name in _NOISY_LIBRARIES:
+        logging.getLogger(name).setLevel(noisy_level)
+    return handlers
