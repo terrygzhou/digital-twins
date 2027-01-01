@@ -35,7 +35,7 @@ from .config.schema import get
 _LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 _FORMATS = ("json", "console")
 _CONTEXT_FIELDS = ("tenant_id", "tenant_slug", "run_id", "trigger",
-                   "source", "caller")
+                   "source", "caller", "request_id")
 
 _tenant_id: contextvars.ContextVar = contextvars.ContextVar(
     "dt_log_tenant_id", default=None)
@@ -49,6 +49,8 @@ _source: contextvars.ContextVar = contextvars.ContextVar(
     "dt_log_source", default=None)
 _caller: contextvars.ContextVar = contextvars.ContextVar(
     "dt_log_caller", default=None)
+_request_id: contextvars.ContextVar = contextvars.ContextVar(
+    "dt_log_request_id", default=None)
 
 _VARS = {
     "tenant_id": _tenant_id,
@@ -57,6 +59,7 @@ _VARS = {
     "trigger": _trigger,
     "source": _source,
     "caller": _caller,
+    "request_id": _request_id,
 }
 
 
@@ -78,7 +81,7 @@ def tenant_slug_for(db, tenant_id) -> str | None:
 
 def bind_log_context(*, tenant_id=None, tenant_slug=None, run_id=None,
                      trigger=None, source=None, caller=None,
-                     db=None) -> None:
+                     request_id=None, db=None) -> None:
     """Bind context fields for the current execution.
 
     Only explicitly passed (non-``None``) values are set, so a boundary
@@ -94,6 +97,7 @@ def bind_log_context(*, tenant_id=None, tenant_slug=None, run_id=None,
         "trigger": trigger,
         "source": source,
         "caller": caller,
+        "request_id": request_id,
     }
     for name, value in values.items():
         if value is not None:

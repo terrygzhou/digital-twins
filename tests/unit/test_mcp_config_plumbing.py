@@ -91,12 +91,15 @@ def test_mcp_context_config_kwarg_carries_dict():
 def test_mcp_context_is_still_a_dataclass_with_config_last():
     """``MCPContext`` remains a plain dataclass; the stable positional
     prefix (db, caller_email, caller_role, caller_tenant_id, agent_kind)
-    keeps its order, and ``tenant_stores`` is the last field (026)."""
+    keeps its order, and ``tenant_stores`` is the last field (026).
+    EYWA-439 adds ``request_id`` between ``config`` and
+    ``tenant_stores``."""
     import dataclasses
 
     fields = [f.name for f in dataclasses.fields(MCPContext)]
     assert fields[-1] == "tenant_stores"
-    assert fields.index("agent_kind") == len(fields) - 3
+    assert fields[-2] == "request_id"
+    assert fields.index("agent_kind") == len(fields) - 4
 
 
 def test_config_none_shape_is_fail_closed_contract():

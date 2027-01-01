@@ -52,6 +52,20 @@ from ..config import loader as _loader
 # unbounded body.
 _MAX_JSON_BODY_BYTES = 1024 * 1024
 
+# EYWA-439 FR-3: Crockford base32 alphabet used by ULIDs (no I, L, O, U).
+_ULID_ALPHABET = frozenset("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+
+
+def _is_valid_ulid_shape(value) -> bool:
+    """True iff ``value`` is a 26-character Crockford-base32 ULID shape.
+
+    Shape-only check (``ulid`` is not a dependency): a well-formed but
+    foreign id is accepted — the contract is keyva-generated and the
+    header is bound only after auth resolves.
+    """
+    return (isinstance(value, str) and len(value) == 26
+            and all(ch in _ULID_ALPHABET for ch in value))
+
 
 # ---------------------------------------------------------------------------
 # thread-safe db (015 / BUG-02)
@@ -253,6 +267,12 @@ def _build_handler_cls(db, service_account_email: str,
             # tool bodies (kb_search / kb_chat / kb_ingest / kb_health)
             # can read it.  The programmatic seam defaults to None; the
             # live transport (:func:`main`) always loads it first.
+            # FR-3 (EYWA-439): bind the caller's request id only when
+            # auth has resolved and the header is a valid ULID shape;
+            # absent/malformed -> None (fresh context, never guessed).
+            _header_rid = self.headers.get("X-Request-Id")
+            _request_id = (_header_rid if _is_valid_ulid_shape(_header_rid)
+                           else None)
             ctx = MCPContext(
                 db=db,
                 caller_email=caller_email,
@@ -260,6 +280,7 @@ def _build_handler_cls(db, service_account_email: str,
                 caller_tenant_id=caller_tenant_id,
                 agent_kind="http",
                 config=config,
+                request_id=_request_id,
             )
             response = dispatch(ctx, request.get("tool", ""),
                                 request.get("args") or {})

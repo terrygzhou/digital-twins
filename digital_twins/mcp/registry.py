@@ -70,6 +70,10 @@ class MCPContext:
     caller_tenant_id: int | None = None
     agent_kind: str = ""
     config: Any = None
+    # EYWA-439 FR-3: request correlation id forwarded by keyva as
+    # X-Request-Id; None for stdio / unbound calls. Placed before
+    # tenant_stores so that field stays last (026 invariant).
+    request_id: str | None = None
     tenant_stores: tuple[str, str] | None = None
 
 
