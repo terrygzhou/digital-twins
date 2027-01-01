@@ -27,11 +27,16 @@ The ``MCPContext.agent_kind`` is set to ``"http"`` so the audit row's
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
+import time
+import urllib.parse
 from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 from .. import accounts as _accounts
 from . import dispatch as _dispatch
@@ -123,7 +128,22 @@ def _build_handler_cls(db, service_account_email: str,
     authenticator = mcp_authenticator(db, service_account_email, cfg=config)
 
     class Handler(BaseHTTPRequestHandler):
-        # Silence the default access log (tests do not want it on stderr).
+        # PL-19: one structured http.request record per request.
+        def log_request(self, fmt: str, *args) -> None:  # noqa: A003
+            try:
+                status = int(args[1])
+            except (IndexError, TypeError, ValueError):
+                status = 0
+            started = getattr(self, "_request_started_at", None)
+            duration_ms = round((time.monotonic() - started) * 1000, 1) \
+                if started is not None else 0.0
+            path_only = urllib.parse.urlsplit(self.path).path
+            logger.info(
+                "http.request: %s %s -> %s", self.command, path_only, status,
+                extra={"event": "http.request", "method": self.command,
+                       "path": path_only, "status": status,
+                       "duration_ms": duration_ms})
+
         def log_message(self, fmt: str, *args) -> None:  # noqa: A003
             pass
 
@@ -136,11 +156,13 @@ def _build_handler_cls(db, service_account_email: str,
             (research D2: v1 is request/response JSON; a follow-up slice
             adds the SSE endpoint).
             """
+            self._request_started_at = time.monotonic()
             self._send(405, {"ok": False,
                              "error": {"code": "method_not_allowed",
                                        "message": "use POST /mcp"}})
 
         def do_POST(self) -> None:  # noqa: N802
+            self._request_started_at = time.monotonic()
             if self.path != "/mcp":
                 self._send(404, {"ok": False,
                                  "error": {"code": "not_found",

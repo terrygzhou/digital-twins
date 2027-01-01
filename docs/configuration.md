@@ -255,6 +255,39 @@ KB Qdrant collection.
 | mcp.host | str | 127.0.0.1 | KB_MCP__HOST | Address the MCP HTTP server binds to; use `0.0.0.0` for remote access. |
 | mcp.service_account_email | str | system | KB_MCP__SERVICE_ACCOUNT_EMAIL | Service-account address the MCP service runs as. |
 
+## Logging
+
+One install-global definition (`digital_twins/log_setup.py`) applied from
+every entry point (CLI group, `python -m digital_twins.mcp`, web serve,
+scheduler `serve`). Each application line is one JSON object carrying
+`timestamp`, `level`, `logger`, a dotted `event` name, `service`, and the
+bound context (`tenant_id`, `tenant_slug`, `run_id`, `trigger`, `source`,
+`caller` — `null` when unbound). The level filters, not just tags; stdout
+stays free for the MCP stdio protocol and user output.
+
+Level semantics: `DEBUG` = dev diagnostics; `INFO` = lifecycle and
+successful operations; `WARNING` = recoverable degradation / fallback used;
+`ERROR` = operation failed, caller may retry; `CRITICAL` = startup or a
+hard dependency unavailable. The stream carries ids, hashes, and counts
+only — never tokens, query strings, or chunk text.
+
+| knob | type | default | env var | notes |
+|---|---|---|---|---|
+| logging.level | str | INFO | KB_LOGGING__LEVEL | DEBUG/INFO/WARNING/ERROR/CRITICAL. Invalid values fail fast at startup. |
+| logging.format | str | json | KB_LOGGING__FORMAT | `json` (default, one JSON object per line) or `console` (debugging override). |
+| logging.file | str |  | KB_LOGGING__FILE | Rotating log file path; empty = stderr only. When set, the file replaces the stderr handler. |
+| logging.max_bytes | int | 10000000 | KB_LOGGING__MAX_BYTES | Rollover threshold when `logging.file` is set (10 MB). |
+| logging.backup_count | int | 3 | KB_LOGGING__BACKUP_COUNT | Rotated backups kept when `logging.file` is set. |
+
+Watching logs:
+
+```sh
+docker logs -f digital-twins                                    # Docker deployment
+KB_LOGGING__LEVEL=DEBUG digital-twins run --once                 # one DEBUG run
+KB_LOGGING__FORMAT=console KB_LOGGING__LEVEL=DEBUG digital-twins web  # readable terminal
+tail -f logs/app.jsonl                                           # when logging.file is set
+```
+
 ## Keycloak (EYWA-425)
 
 Keycloak multi-tenant identity, opt-in and default off. One realm per tenant slug; the tenant is derived from the credential issuer. Base URL and admin credentials live in local config/env only.

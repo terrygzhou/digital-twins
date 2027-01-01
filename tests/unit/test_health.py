@@ -465,8 +465,9 @@ def test_preflight_qdrant_unconfigured_still_raises(caplog, monkeypatch):
             health.preflight(_cfg())
     assert exc.value.service == "qdrant"
     assert exc.value.status == "unconfigured"
+    # EYWA-438 T-5: preflight.service_unhealthy promoted warning -> error.
     msgs = [r.getMessage() for r in caplog.records
-            if r.levelno == logging.WARNING]
+            if r.levelno == logging.ERROR]
     assert any("qdrant" in m and "unconfigured" in m for m in msgs)
 
 

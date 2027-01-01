@@ -196,12 +196,12 @@ def backfill_install_tenant(qdrant: Any,
         if offset is None:
             break
         logger.debug(
-            "backfill_install_tenant: batch copied=%d offset=%s",
+            "backfill.batch_copied: backfill_install_tenant: batch copied=%d offset=%s",
             copied, offset,
         )
 
     logger.info(
-        "backfill_install_tenant: copied %d points %s -> %s",
+        "backfill.install_tenant_copied: backfill_install_tenant: copied %d points %s -> %s",
         copied, qdrant_source_collection, qdrant_target_collection,
     )
     return BackfillResult(
@@ -276,7 +276,7 @@ def backfill_neo4j_cross_db(driver: Any,
                         )
                     nodes_copied += 1
         logger.info(
-            "backfill_neo4j_cross_db: copied %d nodes %s -> %s",
+            "backfill.cross_db_copied: backfill_neo4j_cross_db: copied %d nodes %s -> %s",
             nodes_copied, source_database, target_database,
         )
         return BackfillResult(
@@ -288,8 +288,8 @@ def backfill_neo4j_cross_db(driver: Any,
     except Exception as exc:
         # On Community, the driver will not accept database= for a
         # non-existent DB — that is the no-op path.
-        logger.warning(
-            "backfill_neo4j_cross_db: cross-DB copy unavailable "
+        logger.error(
+            "backfill.cross_db_unavailable: backfill_neo4j_cross_db: cross-DB copy unavailable "
             "(%s) — assuming Community Edition no-op", exc,
         )
         return BackfillResult(

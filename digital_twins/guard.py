@@ -133,7 +133,7 @@ def detect_edition(driver: Any) -> str:
                 return "community"
     except Exception as exc:
         logger.debug(
-            "edition detection via dbms.components() failed: %s", exc)
+            "guard.edition_detection_failed: edition detection via dbms.components() failed: %s", exc)
 
     # Method 2: Check if ?db= is in the driver URL (Enterprise-only feature)
     url = _extract_driver_url(driver)
@@ -269,7 +269,7 @@ def _guard_community_channel_scope(
 
     # Log the scope being enforced (useful for debugging)
     logger.debug(
-        "FR-7 guard (%s): Community edition, channel_scope=%r enforced",
+        "guard.fr7_community: FR-7 guard (%s): Community edition, channel_scope=%r enforced",
         caller, resolved_scope)
 
 
@@ -346,6 +346,6 @@ def build_tenant_driver_url(
         # Community: URL unchanged, channel scope enforced at query time
         if channel_scope:
             logger.debug(
-                "Community edition: channel_scope=%r enforced at query time",
+                "guard.community_scope: Community edition: channel_scope=%r enforced at query time",
                 channel_scope)
         return base_url

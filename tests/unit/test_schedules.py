@@ -30,6 +30,7 @@ EXPECTED_COLUMNS = {
     "acl":         ("TEXT",    1, "'owner'", 0),
     "created_at":  ("TEXT",    1, None,    0),
     "updated_at":  ("TEXT",    1, None,    0),
+    "tenant_id":   ("INTEGER", 1, "1",     0),  # v9 (PL-30), added by connect()'s migrate
 }
 
 VALID_PRESETS = ("daily", "hourly", "weekly", "monthly", "every-N-hours")
@@ -68,7 +69,7 @@ def test_migration_v2_applies_cleanly(tmp_path):
     conn.execute("PRAGMA user_version=2")
     conn.commit()
     assert migrations.user_version(conn) == 2
-    assert migrations.SCHEMA_VERSION == 8
+    assert migrations.SCHEMA_VERSION == 9
 
     cols = _table_info(conn)
     assert cols, "schedules table must exist after v2 migration"

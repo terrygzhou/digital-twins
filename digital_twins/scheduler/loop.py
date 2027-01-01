@@ -22,7 +22,10 @@ Error handling (002 ruling R-07, "reported, never silent"):
 """
 from __future__ import annotations
 
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 import signal
 import time
 import uuid
@@ -164,14 +167,25 @@ def serve_once_tick(db, config) -> dict:
                     db, 1, merged_config,
                     channels=list((merged_config.get("sources")
                                    or {}).keys()))
-            run_pipeline(
-                merged_config, db, qdrant, embedder, neo4j_driver,
-                source_names=[source],
-                trigger="schedule",
-                scheduled_by=owner,
-                owner=owner,
-                channel_scope=channel_scope,
-            )
+            # PL-13/PL-30: the fire's audit tenant is the schedule's
+            # stored tenant; channel scope still resolves as install.
+            schedule_tenant = schedule.get("tenant_id") or 1
+            from digital_twins.log_setup import (
+                bind_log_context, clear_log_context)
+            bind_log_context(tenant_id=schedule_tenant, trigger="schedule",
+                             source=source, caller=owner, db=db)
+            try:
+                run_pipeline(
+                    merged_config, db, qdrant, embedder, neo4j_driver,
+                    source_names=[source],
+                    trigger="schedule",
+                    scheduled_by=owner,
+                    owner=owner,
+                    channel_scope=channel_scope,
+                    tenant_id=schedule_tenant,
+                )
+            finally:
+                clear_log_context()
         except Exception:
             # R-07: a failed fire is audited and advanced — never silent,
             # never re-fired. run_pipeline writes its own `failed` audit row
@@ -179,7 +193,8 @@ def serve_once_tick(db, config) -> dict:
             # the run died before any audit row was started, backstop with a
             # fresh `failed` row so the fire is always reported.
             if _audit_count(db) == rows_before:
-                _audit_failed_run(db, source, owner)
+                _audit_failed_run(db, source, owner,
+                                  tenant_id=schedule.get("tenant_id") or 1)
         claim_and_advance(db, schedule["id"], fired_at)
         fired.append(schedule["id"])
 
@@ -207,8 +222,8 @@ def _resolve_neo4j_driver(config):
     user = get(config, "neo4j.user")
     password = get(config, "neo4j.password")
     if not (url and user and password):
-        logging.warning(
-            "schedule tick: neo4j.url/user/password not fully configured "
+        logger.warning(
+            "schedule.qdrant_only_unconfigured: neo4j.url/user/password not fully configured "
             "— proceeding Qdrant-only (no graph writes)")
         return None
     # 025 T5 (EYWA-110): when the install declares an isolation posture,
@@ -224,8 +239,8 @@ def _resolve_neo4j_driver(config):
     except Exception:
         if isolation_configured(config):
             raise
-        logging.warning(
-            "schedule tick: Neo4j driver construction failed — "
+        logger.error(
+            "schedule.qdrant_only_driver_failed: Neo4j driver construction failed — "
             "proceeding Qdrant-only (no graph writes)", exc_info=True)
         return None
 
@@ -352,7 +367,8 @@ def _audit_count(db) -> int:
     return db.execute("SELECT COUNT(*) FROM audit_runs").fetchone()[0]
 
 
-def _audit_failed_run(db, source: str, owner: str) -> None:
+def _audit_failed_run(db, source: str, owner: str,
+                      tenant_id: int = 1) -> None:
     """Write a ``failed`` audit row for a schedule fire whose run raised.
 
     run_id is a fresh uuid4 hex (no reuse of the pipeline's run id: the
@@ -360,7 +376,8 @@ def _audit_failed_run(db, source: str, owner: str) -> None:
     not collide with a row it did start).
     """
     run_id = uuid.uuid4().hex
-    start_audit_run(db, run_id, trigger="schedule", scheduled_by=owner)
+    start_audit_run(db, run_id, trigger="schedule", scheduled_by=owner,
+                    tenant_id=tenant_id)
     finish_audit_run(db, run_id, "failed", {source: 0})
 
 
@@ -423,6 +440,7 @@ def run_serve(db, config, status_port: int, *, status_server=None,
         if status_server is not None:
             status_server.start()
         ticks = 0
+        logging_configured = False
         while not _stop_flag:
             try:
                 fresh_config = load_config()
@@ -430,6 +448,12 @@ def run_serve(db, config, status_port: int, *, status_server=None,
                 # A config edit mid-run is not a crash: name it, clean
                 # shutdown. (The pidfile was already acquired above.)
                 raise SystemExit(f"config error: {exc}") from exc
+            if not logging_configured:
+                # PL-02: configure once, from the first fresh load, so
+                # every tick (and its fresh config) shares one handler.
+                from digital_twins.log_setup import configure_logging
+                configure_logging(fresh_config)
+                logging_configured = True
             serve_once_tick(db, fresh_config)
             ticks += 1
             if max_ticks is not None and ticks >= max_ticks:

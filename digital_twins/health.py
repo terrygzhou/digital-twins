@@ -377,11 +377,11 @@ def preflight(cfg) -> list:
         if not res.ok:
             if res.endpoint in SOFT_DEPS and res.status == "unconfigured":
                 logger.info(
-                    "preflight: service %s is %s — skipping (Qdrant-only "
+                    "preflight.service_skipped: preflight: service %s is %s — skipping (Qdrant-only "
                     "mode)", res.endpoint, res.status)
                 continue
-            logger.warning(
-                "preflight: service %s is %s: %s", res.endpoint, res.status,
+            logger.error(
+                "preflight.service_unhealthy: preflight: service %s is %s: %s", res.endpoint, res.status,
                 res.remediation)
             raise ServiceDependencyError(res.endpoint, res.status,
                                          res.remediation)

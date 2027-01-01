@@ -24,6 +24,9 @@ The role-gate and owner-scope logic is what T009/T010 test.
 from __future__ import annotations
 
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 import os
 import threading
 import uuid
@@ -175,6 +178,7 @@ def _kb_schedule_create_body(ctx: MCPContext, args: dict) -> dict:
             param=param,
             fire_time=fire_time,
             acl=acl,
+            tenant_id=getattr(ctx, "caller_tenant_id", None),
         )
     except ValueError as exc:
         # Map the 002 preset/param validation errors to the R4 error codes.
@@ -283,13 +287,12 @@ def _resolve_qdrant_factory(config, collection: str = ""):
     constructed after the prerequisite check passes.  Tests monkeypatch this
     to hand back an in-memory client.
 
-    ``collection`` (025 multi-tenant, task T2): when the caller passes a
-    resolved collection name, it is passed through as
-    ``collection_name=`` so that every per-tenant write path lands in the
-    tenant's ``kb-<slug>`` collection instead of the legacy global
-    (unnamed) collection.  An empty string (the install tenant) keeps the
-    legacy behavior — the constructor falls back to the configured or
-    default collection name.
+    ``collection`` (025 multi-tenant, task T2) is accepted for call-site
+    compatibility but no longer forwarded: qdrant-client >= 1.20 dropped
+    the constructor ``collection_name`` default (passing it raised
+    ``Client.__init__() got an unexpected keyword argument``), and the
+    pipeline always names its collection explicitly via
+    ``qdrant_collection(cfg)`` on every upsert / ensure call.
     """
     from ..config.schema import get
 
@@ -301,15 +304,14 @@ def _resolve_qdrant_factory(config, collection: str = ""):
             raise SchemaError(
                 "qdrant.url is not set — run setup or set KB_QDRANT__URL")
         from qdrant_client import QdrantClient
-        kwargs: dict = dict(url=url, api_key=get(config, "qdrant.api_key") or None)
-        if collection:
-            kwargs["collection_name"] = collection
-        return QdrantClient(**kwargs)
+        return QdrantClient(
+            url=url, api_key=get(config, "qdrant.api_key") or None,
+            timeout=120)
 
     return factory
 
 
-def _resolve_write_channel_scope(ctx, config) -> list | None:
+def _resolve_write_channel_scope(ctx, config, extra_channels=None) -> list | None:
     """Resolve the caller's tenant channel scope for graph WRITES.
 
     025 T5 (EYWA-110): the write-side counterpart of the read-path
@@ -320,12 +322,21 @@ def _resolve_write_channel_scope(ctx, config) -> list | None:
     rejects EVERY channel write (fail-closed — a provisioned tenant
     without a ``neo4j.tenant_channels`` entry must not write the
     shared Community graph at all).
+
+    ``extra_channels`` (one-shot folder ingest): a caller-chosen
+    ``source_name`` is not a config source, so glob patterns in
+    ``neo4j.tenant_channels`` (e.g. ``keyva*``) would never expand to
+    it.  Threading it through lets a matching tenant pattern admit
+    the upload channel while non-matching tenants stay fail-closed.
     """
     from ..guard import isolation_configured
     if not isolation_configured(config) or getattr(ctx, "db", None) is None:
         return None
     from ..tenant_service import resolve_channel_scope
     channels = list((config or {}).get("sources", {}).keys())
+    for ch in extra_channels or []:
+        if ch and ch not in channels:
+            channels.append(ch)
     return resolve_channel_scope(
         ctx.db, getattr(ctx, "caller_tenant_id", None) or 1,
         config, channels=channels)
@@ -351,8 +362,8 @@ def _resolve_neo4j_driver(config):
     user = get(config, "neo4j.user")
     password = get(config, "neo4j.password")
     if not (url and user and password):
-        logging.warning(
-            "kb_ingest: neo4j.url/user/password not fully configured "
+        logger.warning(
+            "ingest.qdrant_only_unconfigured: neo4j.url/user/password not fully configured "
             "— proceeding Qdrant-only (no graph writes)")
         return None
 
@@ -373,8 +384,8 @@ def _resolve_neo4j_driver(config):
     except Exception:
         if isolated:
             raise
-        logging.warning(
-            "kb_ingest: Neo4j driver construction failed — "
+        logger.error(
+            "ingest.qdrant_only_driver_failed: Neo4j driver construction failed — "
             "proceeding Qdrant-only (no graph writes)", exc_info=True)
         return None
 
@@ -430,6 +441,38 @@ def _stamp_agent_kind(db, run_id: str, agent_kind: str) -> None:
         (json.dumps(counts), run_id),
     )
     db.commit()
+
+
+def _bind_tenant_collection(merged_cfg: dict, ctx: MCPContext) -> None:
+    """Route the pipeline's Qdrant writes to the caller's tenant store.
+
+    The pipeline names its collection via ``qdrant_collection(cfg)``,
+    not via the client's constructor default, so the 026 factory
+    binding alone never moved per-tenant ingest out of the legacy
+    shared collection.  Point ``qdrant.collection`` at
+    ``ctx.tenant_stores[0]`` when the gate resolved a non-empty one;
+    the install tenant carries ``""`` and keeps the cfg default.
+    """
+    stores = getattr(ctx, "tenant_stores", None)
+    if stores and stores[0]:
+        merged_cfg.setdefault("qdrant", {})["collection"] = stores[0]
+
+
+def _caller_label(ctx: MCPContext) -> str:
+    """Stable non-empty label for ``scheduled_by`` / ``owner``.
+
+    Account callers use their email. Per-tenant service tokens mint no
+    account (``caller_email is None``), so fall back to
+    ``tenant-<id>`` — ``audit_runs.scheduled_by`` is NOT NULL, and a
+    None here used to crash every service-token run at audit insert.
+    """
+    return ctx.caller_email or f"tenant-{getattr(ctx, 'caller_tenant_id', None) or 1}"
+
+
+
+def _caller_tenant_id(ctx: MCPContext) -> int:
+    """The caller's resolved tenant (PL-17): caller_tenant_id, else install."""
+    return getattr(ctx, "caller_tenant_id", None) or 1
 
 
 def _kb_schedule_run_body(ctx: MCPContext, args: dict) -> dict:
@@ -489,6 +532,7 @@ def _kb_schedule_run_body(ctx: MCPContext, args: dict) -> dict:
     qdrant = _resolve_qdrant_factory(config)
     embedder = _resolve_embedder(config)
     merged = merge_user_config(config, ctx.db, owner, source=source)
+    _bind_tenant_collection(merged, ctx)
 
     # 025 T5 (EYWA-110): tenant-scoped graph writes — resolve the
     # caller's tenant channel scope (None = no isolation posture;
@@ -500,9 +544,10 @@ def _kb_schedule_run_body(ctx: MCPContext, args: dict) -> dict:
             merged, ctx.db, qdrant, embedder,
             source_names=[source],
             trigger="mcp",
-            scheduled_by=ctx.caller_email,
+            scheduled_by=_caller_label(ctx),
             owner=owner,
             channel_scope=channel_scope,
+            tenant_id=schedule.get("tenant_id") or _caller_tenant_id(ctx),
         )
     except Exception as exc:
         # The pipeline writes its own `failed` audit row on the exception
@@ -768,7 +813,7 @@ def _resolve_qdrant_client(config) -> "QdrantClient":
         if client is None:
             try:
                 from qdrant_client import QdrantClient
-                client = QdrantClient(url=url, api_key=key[1])
+                client = QdrantClient(url=url, api_key=key[1], timeout=120)
             except Exception:  # construction/transport failure
                 # FR-004 secret hygiene: never echo the exception text into
                 # the QdrantUnavailable message — a failing constructor can
@@ -1423,9 +1468,10 @@ def _kb_ingest_body(ctx: MCPContext, args: dict) -> dict:
 
     # 5. Resolve the qdrant factory + embedder (the same lazy,
     #    monkeypatchable helpers the 004 kb_schedule_run body uses).
-    # 026 tenant-store binding: pass the tenant collection resolved by
-    # the gate so that per-tenant ingest lands in kb-<slug>.  The
-    # install tenant carries "" (legacy shared collection).
+    # 026 tenant-store binding: route the pipeline's Qdrant writes to
+    # the caller's tenant collection (the install tenant carries ""
+    # and keeps the cfg default).
+    _bind_tenant_collection(merged_cfg, ctx)
     qdrant_factory = _resolve_qdrant_factory(
         merged_cfg, ctx.tenant_stores[0])
     embedder = _resolve_embedder(merged_cfg)
@@ -1451,9 +1497,10 @@ def _kb_ingest_body(ctx: MCPContext, args: dict) -> dict:
             merged_cfg, ctx.db, qdrant_factory, embedder, neo4j_driver,
             source_names=source_names,
             trigger="mcp",
-            scheduled_by=ctx.caller_email,
-            owner=ctx.caller_email,
+            scheduled_by=_caller_label(ctx),
+            owner=_caller_label(ctx),
             channel_scope=channel_scope,
+            tenant_id=_caller_tenant_id(ctx),
         )
     except _pipeline_mod.PrerequisiteError as exc:
         # The pipeline writes its own `failed` audit row on the
@@ -1619,8 +1666,10 @@ def _kb_ingest_folder_body(ctx: MCPContext, args: dict) -> dict:
 
     # 5. Resolve the qdrant factory + embedder + Neo4j driver (the
     #    same lazy, monkeypatchable helpers the 004/006 bodies use).
-    # 026 tenant-store binding: pass the tenant collection so that
-    # per-tenant folder ingest lands in kb-<slug>.
+    # 026 tenant-store binding: route the pipeline's Qdrant writes to
+    # the caller's tenant collection (the install tenant carries ""
+    # and keeps the cfg default).
+    _bind_tenant_collection(merged_cfg, ctx)
     qdrant_factory = _resolve_qdrant_factory(
         merged_cfg, ctx.tenant_stores[0])
     embedder = _resolve_embedder(merged_cfg)
@@ -1640,16 +1689,20 @@ def _kb_ingest_folder_body(ctx: MCPContext, args: dict) -> dict:
     # monkeypatch seam — tests patch dispatch.run_pipeline).
     try:
         # 025 T5 (EYWA-110): tenant-scoped graph writes (see
-        # _resolve_write_channel_scope).
-        channel_scope = _resolve_write_channel_scope(ctx, merged_cfg)
+        # _resolve_write_channel_scope).  The one-shot source_name is
+        # not a config source — offer it as an extra channel so a
+        # tenant glob (e.g. "keyva*") can admit it.
+        channel_scope = _resolve_write_channel_scope(
+            ctx, merged_cfg, extra_channels=[source_name])
         summary = run_pipeline(
             merged_cfg, ctx.db, qdrant_factory, embedder, neo4j_driver,
             source_names=[source_name],
             trigger="mcp",
-            scheduled_by=ctx.caller_email,
-            owner=ctx.caller_email,
+            scheduled_by=_caller_label(ctx),
+            owner=_caller_label(ctx),
             injected_sources={source_name: source},
             channel_scope=channel_scope,
+            tenant_id=_caller_tenant_id(ctx),
         )
     except PrerequisiteError as exc:
         # The pipeline writes its own `failed` audit row on the
@@ -1857,7 +1910,8 @@ def _kb_extraction_heal_body(ctx: MCPContext, args: dict) -> dict:
     try:
         qdrant = qdrant_factory()
         result = _pipeline_mod.heal_extraction(
-            merged_cfg, ctx.db, qdrant, neo4j_driver, run_id)
+            merged_cfg, ctx.db, qdrant, neo4j_driver, run_id,
+            tenant_id=_caller_tenant_id(ctx))
     except Exception as exc:
         return {
             "ok": False,
@@ -2027,6 +2081,18 @@ TOOL_BODIES: dict[str, Callable[..., dict]] = {
 # ---------------------------------------------------------------------------
 
 def dispatch(ctx: MCPContext, tool_name: str, args: dict) -> dict:
+    """Execute an MCP tool call, binding log context for the call (PL-11)."""
+    from ..log_setup import bind_log_context, clear_log_context
+    bind_log_context(
+        tenant_id=getattr(ctx, "caller_tenant_id", None),
+        caller=ctx.caller_email, db=getattr(ctx, "db", None))
+    try:
+        return _dispatch_impl(ctx, tool_name, args)
+    finally:
+        clear_log_context()
+
+
+def _dispatch_impl(ctx: MCPContext, tool_name: str, args: dict) -> dict:
     """Execute an MCP tool call.
 
     Parameters
@@ -2165,7 +2231,8 @@ def _fetch_schedule(db, schedule_id: int) -> dict | None:
         return None
     # Map to the same column order as scheduler.schedules._COLUMNS.
     columns = ("id", "owner", "source", "preset", "param", "fire_time",
-               "enabled", "next_fire_at", "acl", "created_at", "updated_at")
+               "enabled", "next_fire_at", "acl", "created_at", "updated_at",
+               "tenant_id")
     if hasattr(row, "keys"):
         return {col: row[col] for col in columns}
     return dict(zip(columns, row))

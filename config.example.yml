@@ -123,6 +123,16 @@ web:
   port: 8767                   # TCP port for the web UI server                            # env: KB_WEB__PORT
   base_url: "http://localhost:8767"  # public URL of the web UI, e.g. for links in tool output  # env: KB_WEB__BASE_URL
 
+# --- Logging (one definition, install-global; see docs/configuration.md) ---
+# Default INFO JSON to stderr (stdout stays free for MCP stdio + user output).
+# Set `file` to a rotating file instead (replaces stderr, no duplicate lines).
+logging:
+  level: "INFO"                 # env: KB_LOGGING__LEVEL (DEBUG/INFO/WARNING/ERROR/CRITICAL)
+  format: "json"                # env: KB_LOGGING__FORMAT (json | console)
+  file: ""                      # env: KB_LOGGING__FILE (empty = stderr only)
+  max_bytes: 10000000           # env: KB_LOGGING__MAX_BYTES (rollover threshold, 10 MB)
+  backup_count: 3               # env: KB_LOGGING__BACKUP_COUNT (rotated backups kept)
+
 # --- Sources (all disabled by default) ---
 sources:
   # Built-in sources (shipped with the package; enabled per install).

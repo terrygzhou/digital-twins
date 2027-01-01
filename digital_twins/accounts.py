@@ -16,36 +16,49 @@ from datetime import datetime, timezone
 
 from .auth import hash_password
 
+# Capability sets for the role matrix below.
+_ADMIN_CAPS: set[str] = {
+    "sign_in",
+    "query_status",
+    "view_own_history",
+    "view_all_history",
+    "trigger_run",
+    "schedule_crud",
+    "manage_own_config",
+    "manage_own_tokens",
+    "write_global_config",
+    "manage_accounts",
+    "manage_all_user_config",
+}
+_SCHEDULER_CAPS: set[str] = {
+    "sign_in",
+    "query_status",
+    "view_own_history",
+    "trigger_run",
+    "schedule_crud",
+    "manage_own_config",
+    "manage_own_tokens",
+}
+_READER_CAPS: set[str] = {
+    "sign_in",
+    "query_status",
+    "view_own_history",
+}
+
 # Role capability matrix (R3). T004 fills the full 11-capability × 3-role table.
 # Capability identifiers are stable snake_case strings; see research.md R3.
+# ``install-admin`` / ``tenant-admin`` are the synthesized roles for
+# per-tenant service tokens (mcp/http.py): tenant 1 is the install admin
+# (full admin caps); other tenants get scheduler caps — enough for
+# kb_ingest_folder / kb_schedule_* (trigger_run, schedule_crud) without
+# global/account management. Without these entries guard() fell back to
+# reader and every kb_ingest_folder call returned permission_denied.
 ROLE_CAPS: dict[str, set[str]] = {
-    "admin": {
-        "sign_in",
-        "query_status",
-        "view_own_history",
-        "view_all_history",
-        "trigger_run",
-        "schedule_crud",
-        "manage_own_config",
-        "manage_own_tokens",
-        "write_global_config",
-        "manage_accounts",
-        "manage_all_user_config",
-    },
-    "scheduler": {
-        "sign_in",
-        "query_status",
-        "view_own_history",
-        "trigger_run",
-        "schedule_crud",
-        "manage_own_config",
-        "manage_own_tokens",
-    },
-    "reader": {
-        "sign_in",
-        "query_status",
-        "view_own_history",
-    },
+    "admin": _ADMIN_CAPS,
+    "scheduler": _SCHEDULER_CAPS,
+    "reader": _READER_CAPS,
+    "install-admin": _ADMIN_CAPS,
+    "tenant-admin": _SCHEDULER_CAPS,
 }
 
 

@@ -56,9 +56,9 @@ def test_set_role_for_keycloak_bypasses_last_admin(db):
 
 
 def test_v8_migration_preserves_rows_and_is_idempotent(db):
-    assert user_version(db) == 8 == SCHEMA_VERSION
+    assert user_version(db) == 9 == SCHEMA_VERSION
     create_account(db, "keep@e", "pw")
-    assert migrate(db) == 8
+    assert migrate(db) == 9
     assert get_account_by_tenant_email(db, 1, "keep@e") is not None
     cols = {r[1] for r in db.execute("PRAGMA table_info(accounts)")}
     assert {"external_realm", "external_subject"} <= cols

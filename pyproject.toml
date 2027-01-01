@@ -20,6 +20,11 @@ dependencies = [
   # (tavily/serpapi/searxng) issue HTTP calls through requests.
   "requests>=2.31",
   "PyJWT[crypto]>=2.10",
+  # One-shot folder ingest (016): real text extraction for uploaded
+  # PDFs (docx/pptx/xlsx use stdlib zip/XML in ingest/onshot.py).
+  "pypdf>=4.0",
+  # OCR fallback for PDFs without a usable ToUnicode CMap.
+  "PyMuPDF>=1.24",
 ]
 
 [project.optional-dependencies]

@@ -131,6 +131,12 @@ services:
   digital-twins:
     build: .
     image: digital-twins:1.1.0
+    # PL-20: bounded Docker log driver (json-file, 20m x 5 = 100 MiB).
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
     environment:
       KB_QDRANT__URL: "http://${QDRANT_HOST:-qdrant}:6333"
       KB_NEO4J__URL: "bolt://${NEO4J_HOST:-neo4j}:7687"
@@ -145,6 +151,10 @@ services:
       KB_NEO4J__TENANT_CHANNELS: '{"install":["*"],"keyva":["keyva*","fs"],"personal-kb":["fs","personal"]}'
     volumes:
       - digital-twins-state:/data
+      # EYWA-400 T5/G-1: shared staging root, identical in-container path
+      # (/staging) in keyva-webapp and digital-twins — kb_ingest_folder
+      # dispatches staged upload paths that must resolve in both.
+      - ${STAGING_HOST_PATH:-./keyva-staging}:/staging:ro
     depends_on:
       qdrant:
         condition: service_healthy

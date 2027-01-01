@@ -7,12 +7,14 @@ Credential env vars are declared in the capability; all other locations
 from __future__ import annotations
 
 import email
+import logging
 import email.header
 import email.policy
 import os
-import sys
 
 from .base import Capability, IngestItem, Source
+
+logger = logging.getLogger(__name__)
 
 _CREDENTIALS = {
     "yahoo": "YMAIL_APP_PASSWORD",
@@ -67,8 +69,9 @@ class ImapMailSource(Source):
             if status != "OK":
                 # Never swallow IMAP failures silently: a transient NO/BAD here
                 # looked identical to "no new mail" (yahoo: 0 items, run ok).
-                print(f"[imap_mail:{self.name}] UNSEEN search failed: "
-                      f"status={status!r}", file=sys.stderr)
+                logger.error(
+                    "source.imap_unseen_failed: %s UNSEEN search failed: "
+                    "status=%r", self.name, status)
                 return
             if not data or not data[0]:
                 return  # genuinely zero unread — not an error
@@ -125,9 +128,11 @@ class ImapMailSource(Source):
                     },
                 )
             if fetch_fails or body_skips:
-                print(f"[imap_mail:{self.name}] {len(mids) - fetch_fails - body_skips}"
-                      f"/{len(mids)} items yielded (fetch_fails={fetch_fails}, "
-                      f"empty_body_skips={body_skips})", file=sys.stderr)
+                logger.info(
+                    "source.imap_yielded: %s %d/%d items yielded "
+                    "(fetch_fails=%d, empty_body_skips=%d)",
+                    self.name, len(mids) - fetch_fails - body_skips,
+                    len(mids), fetch_fails, body_skips)
         finally:
             conn.logout()
 

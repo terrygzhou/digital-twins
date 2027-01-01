@@ -100,8 +100,15 @@ ENV_ARGS=(
   -e KB_NEO4J__USER=neo4j
   -e KB_LLM__ENDPOINT=http://127.0.0.1:4001/v1
   -e KB_LLM__MODEL=muse-glimmer-1.5-30b
-  -e KB_EMBEDDING__ENDPOINT=http://127.0.0.1:3003/v1
+  -e KB_EMBEDDING__ENDPOINT=http://127.0.0.1:11435/v1
+  -e KB_EMBEDDING__MODEL=all-minilm:33m
   -e KB_PIPELINE__SUB_BATCH_SIZE=200
+  # LLM entity extraction → Neo4j Entity/MENTIONED/REL writes. Default is
+  # false, so runs wrote Qdrant + bare SourceItem stubs only (graph went
+  # stale 2026-12-26 when the legacy kb CLI stopped). Verified live
+  # 2026-12-31: muse-glimmer-1.5-30b extraction returns clean JSON.
+  -e KB_EXTRACTION__ENABLED=true
+  -e KB_EXTRACTION__CONCURRENCY=4
   -e HERMES_HOME=/host-hermes
   -e KB_SOURCES__HERMES__ENABLED=false
   -e KB_SOURCES__HERMESPROFILES__ENABLED=true
@@ -180,7 +187,9 @@ if docker inspect "$NAME" >/dev/null 2>&1; then
 fi
 
 echo "== starting new $NAME =="
+# PL-20: bounded log driver (json-file 20m x 5 = 100 MiB).
 docker run -d --name "$NAME" --network host --restart=unless-stopped \
+  --log-opt max-size=20m --log-opt max-file=5 \
   "${ENV_ARGS[@]}" "${MAIL_ARGS[@]}" "${MOUNTS[@]}" \
   "$IMAGE" serve-mcp --transport http --port 8770
 
