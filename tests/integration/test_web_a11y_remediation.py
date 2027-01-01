@@ -281,7 +281,7 @@ def test_fr010_skip_link_present():
     tabindex="-1"."""
     html = _html()
     m = re.search(
-        r'<a[^>]*class="skip-link"[^>]*href="#auth-view"[^>]*>'
+        r'<a[^>]*class="skip-link"[^>]*href="#main"[^>]*>'
         r'[^<]*Skip to content[^<]*</a>',
         html)
     assert m is not None, (
@@ -293,10 +293,8 @@ def test_fr010_skip_link_present():
     assert skip_pos < header_pos, (
         "FR-010 (i1): skip-link must precede <header> (first focusable element)")
     # The target must carry tabindex="-1" so it can receive programmatic focus.
-    assert 'id="auth-view" tabindex="-1"' in html or \
-           'id="auth-view"\ntabindex="-1"' in html or \
-           re.search(r'<main[^>]*id="auth-view"[^>]*tabindex="-1"', html), (
-        "FR-010 (i1): #auth-view target must carry tabindex=\"-1\"")
+    assert 'id="main" tabindex="-1"' in html, (
+        "FR-010 (i1): #main target must carry tabindex=\"-1\"")
 
 
 def test_fr011_visually_hidden_h1():

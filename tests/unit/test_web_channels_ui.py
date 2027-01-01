@@ -67,57 +67,13 @@ def test_channels_style_css_rows_rule():
 
 
 def test_channels_panel_admin_gate_co_located_with_services():
-    """The showKbView() block that gates the services panel gates the
-    channels panel in the same place: un-hidden ONLY behind
-    me.role === "admin" (SC-004 discipline, T013-style static gate)."""
+    """EYWA-429: loadAdmin() un-hides services + channels together."""
     html = _index_html()
-
-    # Both panels must be gated on me.role === "admin" within showKbView().
-    # The services panel is gated first; the channels panel gate is
-    # co-located immediately after (with optional comment lines between).
-    # We verify each panel's admin-gate independently, then confirm
-    # co-location by checking that the channels gate appears after the
-    # services gate within the same showKbView() function body.
-    show_kb = re.search(
-        r'function\s+showKbView\(\)\s*\{(.*)', html, re.DOTALL
-    )
-    assert show_kb is not None, "showKbView() must exist in index.html"
-    kb_body = show_kb.group(1)
-
-    # Services panel admin gate
-    svc = re.search(
-        r'if\s*\(\s*me\s*&&\s*me\.role\s*===\s*"admin"\s*\)\s*\{\s*'
-        r'el\("services-panel"\)\.hidden\s*=\s*false;\s*'
-        r'loadServices\(\);',
-        kb_body,
-    )
-    assert svc is not None, (
-        'index.html must gate services-panel on me.role === "admin" '
-        "in showKbView()"
-    )
-
-    # Channels panel admin gate (co-located: appears after services gate)
-    ch = re.search(
-        r'el\("channels-panel"\)\.hidden\s*=\s*false;\s*loadChannels\(\);',
-        kb_body[svc.end():],
-    )
-    assert ch is not None, (
-        'index.html must gate channels-panel on me.role === "admin", '
-        "co-located with the services-panel gate in showKbView()"
-    )
-
-    # The channels gate must also have the admin check immediately before it
-    ch_gate = re.search(
-        r'if\s*\(\s*me\s*&&\s*me\.role\s*===\s*"admin"\s*\)\s*\{\s*'
-        r'el\("channels-panel"\)\.hidden\s*=\s*false;\s*'
-        r'loadChannels\(\);',
-        kb_body[svc.end():],
-    )
-    assert ch_gate is not None, (
-        'the channels-panel un-hide must sit inside an '
-        'if (me && me.role === "admin") block co-located with the '
-        "services gate"
-    )
+    load_admin = html[html.index('function loadAdmin()'):]
+    assert 'el("services-panel").hidden = false;' in load_admin
+    assert 'el("channels-panel").hidden = false;' in load_admin
+    assert 'loadServices(); loadChannels();' in load_admin
+    assert 'el("tab-admin").hidden = !isAdmin' in html
 
 # --- 4.2 fetch / save patterns ------------------------------------------------
 

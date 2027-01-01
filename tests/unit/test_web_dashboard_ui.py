@@ -63,14 +63,10 @@ def test_dashboard_side_column_markup():
 
 
 def test_dashboard_side_column_precedes_main_content():
-    """The side column sits before the knowledge base panel (left column,
-    reads first in DOM order)."""
+    """EYWA-429: dashboard panels live inside the Admin tab panel."""
     html = _index_html()
-    assert html.find('id="dashboard-side"') < html.find('id="kb-panel"'), (
-        "the dashboard side column must precede the knowledge base panel "
-        "(left column reads first)"
-    )
-
+    assert html.index('id="panel-admin"') < html.index('id="dashboard-side"')
+    assert html.index('id="dashboard-side"') < html.index('id="services-panel"')
 
 # --- 2.1 panel fetch endpoints -------------------------------------------------
 
@@ -103,29 +99,15 @@ def test_dashboard_panels_fetch_endpoints():
 
 
 def test_dashboard_panels_admin_gate_in_showkbview():
-    """The showKbView() block un-hides the four dashboard panels ONLY
-    behind me.role === "admin" (SC-004 discipline, co-located with the
-    services panel gate)."""
+    """EYWA-429: loadAdmin() un-hides the dashboard panels; the Admin
+    tab itself is rendered only for admins (showKbView)."""
     html = _index_html()
-    # The single admin branch that already gates services-panel must now
-    # also un-hide the four dashboard panels.  The un-hide of each panel
-    # sits AFTER the admin check opens.
-    gate = 'if (me && me.role === "admin")'
-    unhide_services = 'el("services-panel").hidden = false;'
-    assert html.find(gate) < html.find(unhide_services), (
-        "the services-panel un-hide must occur after the admin gate "
-        "(SC-004, regression)"
-    )
+    assert 'el("tab-admin").hidden = !isAdmin' in html
+    load_admin = html[html.index('function loadAdmin()'):]
+    assert '"dashboard-account-panel", "dashboard-channels-panel"' in load_admin
+    assert 'el(pid).hidden = false;' in load_admin
     for pid in _PANELS:
-        unhide = f'el("{pid}").hidden = false;'
-        assert unhide in html, (
-            f"index.html must un-hide the {pid!r} panel in showKbView()"
-        )
-        assert html.find(gate) < html.find(unhide), (
-            f"the {pid!r} un-hide must occur after the admin gate opens "
-            "(SC-004 / FR-D4)"
-        )
-
+        assert f'"{pid}"' in load_admin
 
 # --- 2.1 FR-D3: no credential values in the dashboard UI ----------------------
 
