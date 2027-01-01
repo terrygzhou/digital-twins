@@ -281,6 +281,10 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         self._route("POST")
 
     def _route(self, method: str) -> None:
+        # PL-19: one structured http.request record per request (see
+        # log_request below); start the timer here so send_response's
+        # log_request call can report duration_ms.
+        self._request_started_at = time.monotonic()
         raw_path, _, query = self.path.partition("?")
         try:
             if raw_path.startswith("/api/"):
@@ -1208,13 +1212,12 @@ class _WebAppHandler(BaseHTTPRequestHandler):
             fallback, logged not fatal) when the knobs are unconfigured
             or construction fails.
             """
-            import logging
             url = _cfg_get(cfg, "neo4j.url")
             user = _cfg_get(cfg, "neo4j.user")
             password = _cfg_get(cfg, "neo4j.password")
             if not (url and user and password):
-                logging.warning(
-                    "web ingest: neo4j.url/user/password not fully "
+                logger.warning(
+                    "web.qdrant_only_unconfigured: web ingest: neo4j.url/user/password not fully "
                     "configured — proceeding Qdrant-only (no graph writes)")
                 return None
             # 025 T5 (EYWA-110): under an isolation posture the web
@@ -1230,8 +1233,8 @@ class _WebAppHandler(BaseHTTPRequestHandler):
             except Exception:
                 if isolated:
                     raise
-                logging.warning(
-                    "web ingest: Neo4j driver construction failed — "
+                logger.warning(
+                    "web.qdrant_only_driver_failed: web ingest: Neo4j driver construction failed — "
                     "proceeding Qdrant-only (no graph writes)",
                     exc_info=True)
                 return None
@@ -1309,7 +1312,7 @@ class _WebAppHandler(BaseHTTPRequestHandler):
             # traceback before the generic 500 — a failed ingest run on
             # the web UI must be diagnosable from the server log.  The
             # JSON body stays generic (no raw exception text to client).
-            logging.error("web ingest run failed", exc_info=True)
+            logger.error("web.ingest_run_failed: web ingest run failed", exc_info=True)
             self._send_json(
                 500,
                 {"error": "ingest run failed: see server log for details"})
@@ -1991,8 +1994,8 @@ class _WebAppHandler(BaseHTTPRequestHandler):
                                            f"{exc}"})
             return
         # FR-004: log only the source + field names, never the values.
-        logging.getLogger("digital_twins").info(
-            "POST /api/config/channels: updated %s",
+        logger.info(
+            "web.config_channels_updated: POST /api/config/channels: updated %s",
             ", ".join(f"{n}({','.join(k) or '...'})"
                       for n, k in sorted(updates.items())))
         view = self._config_channels_view(config_dir, dict(os.environ))
@@ -2488,9 +2491,27 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def log_request(self, format, *args):  # noqa: A002 (http.server signature)
+        # PL-19: one structured access record per request — method, path
+        # only (no query string, so tokens never land in the log), status,
+        # duration. Replaces the suppressed log_message noise.
+        try:
+            status = int(args[1])
+        except (IndexError, TypeError, ValueError):
+            status = 0
+        started = getattr(self, "_request_started_at", None)
+        duration_ms = round((time.monotonic() - started) * 1000, 1) \
+            if started is not None else 0.0
+        path_only = urllib.parse.urlsplit(self.path).path
+        logger.info(
+            "http.request: %s %s -> %s", self.command, path_only, status,
+            extra={"event": "http.request", "method": self.command,
+                   "path": path_only, "status": status,
+                   "duration_ms": duration_ms})
+
     def log_message(self, format, *args):  # noqa: A002 (http.server signature)
-        # Suppress default stderr logging: no per-request noise during tests,
-        # no I/O in the request hot path.
+        # send_response routes through log_request (see above); keep the
+        # default stderr noise suppressed.
         pass
 
 

@@ -656,6 +656,15 @@ types: [`digital_twins/config/knobs.py`](digital_twins/config/knobs.py).
 
 Full detail + examples: [`docs/configuration.md`](docs/configuration.md).
 
+### Logging
+
+One install-global definition (`logging.*` knobs, `KB_LOGGING__*` env vars):
+JSON to stderr by default, one JSON object per line carrying the tenant,
+caller, and run that produced it; `logging.file` switches to a rotating
+file. `digital-twins --version` and the MCP server emit the same format.
+Level, watch commands, and the level table:
+[`docs/configuration.md#logging`](docs/configuration.md).
+
 ## Multi-user & tokens
 
 Accounts and credentials live in the state DB (`~/.digital-twins`):

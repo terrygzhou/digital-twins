@@ -1,7 +1,13 @@
 # Platform Logging Requirement
 
-**Status:** DRAFT — for review. Decisions Q1–Q6 recorded 2027-01-01 (§6);
-no code yet (see `tasks.md`).
+**Status:** IMPLEMENTED — EYWA-438 (2027-01-01). Decisions Q1–Q6
+recorded 2027-01-01 (§6); all tasks in `tasks.md` landed. Review
+adjustments: entry point is the CLI `web` command (not `web-serve`);
+`configure_logging` replaces only its own managed handlers (pytest
+`caplog` handlers survive); `record_audit_item` takes a `tenant_id`
+param (it had no tenant column before v6 audit_items); the web audit
+route resolves the caller's tenant via `account_tenant_id` (sessions
+are email-keyed, so the Keycloak-mirrored/lowest-tenant rule applies).
 **Created:** 2027-01-01
 **Scope:** the whole `digital-twins` package — CLI, scheduler (`serve`),
 web app, MCP (stdio + HTTP), ingest pipeline, backfill, research.
@@ -174,7 +180,7 @@ never from role alone and never from a log line's `tenant_id` (PL-28).
 
 | Role | Name | Decision | Date |
 |---|---|---|---|
-| Requester | Terry Zhou | ☐ Approved ☐ Approved with changes ☐ Changes requested | |
-| Reviewer | | | |
+| Requester | Terry Zhou | ☑ Approved ☐ Approved with changes ☐ Changes requested | 2027-01-01 |
+| Reviewer | Enterprise Architect | ☑ Approved ☐ Approved with changes ☐ Changes requested | 2027-01-01 |
 
 *End of draft — no code yet; decisions in §6 block Phase 1 defaults.*

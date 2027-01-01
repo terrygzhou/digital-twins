@@ -1,6 +1,9 @@
 """digital-twins command-line interface."""
 
 import hmac
+import logging
+
+logger = logging.getLogger(__name__)
 import importlib
 import os
 from pathlib import Path
@@ -558,8 +561,8 @@ def _cli_resolve_neo4j_driver(cfg):
     except Exception:
         if isolated:
             raise
-        logging.warning(
-            "run: Neo4j driver construction failed — proceeding "
+        logger.warning(
+            "run.qdrant_only_driver_failed: Neo4j driver construction failed — proceeding "
             "Qdrant-only (no graph writes)", exc_info=True)
         return None
 

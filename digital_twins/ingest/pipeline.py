@@ -173,7 +173,7 @@ def _existing_chunk_hashes(client, coll: str, hashes) -> set:
             if offset is None:
                 break
     except Exception:
-        logger.warning("chunk dedup lookup failed; ingesting without dedup",
+        logger.warning("ingest.dedup_lookup_failed: chunk dedup lookup failed; ingesting without dedup",
                        exc_info=True)
         return set()
     return found
@@ -364,7 +364,7 @@ def run_pipeline(
             if not dry_run:
                 if not acquire_ingest_lock(db, name, run_id, tenant_id=tenant_id):
                     logger.warning(
-                        "source %r: another run already holds the "
+                        "ingest.lock_held: source %r: another run already holds the "
                         "ingest lock; skipping this source for run %s",
                         name, run_id)
                     continue
@@ -393,7 +393,7 @@ def run_pipeline(
                     deduped_sub = [c for c in deduped_sub
                                    if not c[3] or _chunk_hash(c[3]) not in existing]
                     logger.info(
-                        "sub-batch %d: skipped %d duplicate chunk(s) "
+                        "ingest.dedup_skipped: sub-batch %d: skipped %d duplicate chunk(s) "
                         "(source=%s)", sub_idx + 1,
                         len(sub) - len(deduped_sub), name)
                 # Items whose chunks were all deduped still advance their
@@ -464,7 +464,7 @@ def run_pipeline(
                         # Neo4j was unconfigured (soft dependency), so
                         # no graph writes. Logged once per source.
                         logger.info(
-                            "Qdrant-only mode: Neo4j not configured - "
+                            "ingest.qdrant_only: Qdrant-only mode: Neo4j not configured - "
                             "skipping graph writes")
                 # Per-sub-batch highwater checkpoint (feature 019-A)
                 for item in sub_items:
@@ -473,7 +473,7 @@ def run_pipeline(
                     upsert_highwater(db, name, item.key, item.ts, tenant_id=tenant_id)
                 # Progress log
                 logger.info(
-                    "sub-batch %d/%d committed: %d points (source=%s)",
+                    "ingest.sub_batch_committed: sub-batch %d/%d committed: %d points (source=%s)",
                     sub_idx + 1, len(sub_batches), len(sub_points), name,
                 )
 
@@ -637,8 +637,8 @@ def _run_extraction(
     if not extraction_cfg["enabled"]:
         return
     if neo4j is None:
-        logging.debug(
-            "extraction enabled but no Neo4j driver — skipping graph "
+        logger.debug(
+            "ingest.extraction_skipped_no_driver: extraction enabled but no Neo4j driver — skipping graph "
             "entity extraction")
         return
 
@@ -648,8 +648,8 @@ def _run_extraction(
         "api_key": get(cfg, "llm.api_key"),
     }
     if not llm_cfg["endpoint"]:
-        logging.debug(
-            "extraction enabled but llm.endpoint not configured - "
+        logger.debug(
+            "ingest.extraction_skipped_no_llm: extraction enabled but llm.endpoint not configured - "
             "skipping entity extraction")
         return
 
@@ -696,8 +696,8 @@ def _run_extraction(
             )
             return item.key, "ok", None
         except Exception as exc:  # noqa: BLE001 - per-item isolation
-            logging.warning(
-                "entity extraction failed for item %r in channel %r: %s",
+            logger.warning(
+                "ingest.extraction_failed: entity extraction failed for item %r in channel %r: %s",
                 item.key, channel, exc)
             return item.key, "failed", str(exc)
 
@@ -766,7 +766,7 @@ def _run_image_extraction(
     }
 
     logger.info(
-        "020 image extraction enabled (store=%s, caption=%s, cap=%d bytes) "
+        "ingest.image_extraction_enabled: image extraction enabled (store=%s, caption=%s, cap=%d bytes) "
         "on channel %r with %d items",
         img_cfg["store"], img_cfg["caption"], img_cfg["max_bytes"],
         channel, len(items),
@@ -788,7 +788,7 @@ def _run_image_extraction(
             ex = _extract_images(path, ext, cfg, img_cfg["max_bytes"])
         except Exception as exc:  # noqa: BLE001 - per-item isolation
             logger.warning(
-                "020 image extraction failed for %r: %s", path, exc)
+                "ingest.image_extraction_failed: image extraction failed for %r: %s", path, exc)
             continue
 
         if not ex:

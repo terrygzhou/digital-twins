@@ -22,7 +22,10 @@ Error handling (002 ruling R-07, "reported, never silent"):
 """
 from __future__ import annotations
 
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 import signal
 import time
 import uuid
@@ -219,8 +222,8 @@ def _resolve_neo4j_driver(config):
     user = get(config, "neo4j.user")
     password = get(config, "neo4j.password")
     if not (url and user and password):
-        logging.warning(
-            "schedule tick: neo4j.url/user/password not fully configured "
+        logger.warning(
+            "schedule.qdrant_only_unconfigured: neo4j.url/user/password not fully configured "
             "— proceeding Qdrant-only (no graph writes)")
         return None
     # 025 T5 (EYWA-110): when the install declares an isolation posture,
@@ -236,8 +239,8 @@ def _resolve_neo4j_driver(config):
     except Exception:
         if isolation_configured(config):
             raise
-        logging.warning(
-            "schedule tick: Neo4j driver construction failed — "
+        logger.warning(
+            "schedule.qdrant_only_driver_failed: Neo4j driver construction failed — "
             "proceeding Qdrant-only (no graph writes)", exc_info=True)
         return None
 

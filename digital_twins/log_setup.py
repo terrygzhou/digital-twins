@@ -144,6 +144,9 @@ class _JsonFormatter(logging.Formatter):
         }
         for name in _CONTEXT_FIELDS:
             payload[name] = getattr(record, name, None)
+        for name in ("method", "path", "status", "duration_ms"):
+            if hasattr(record, name):
+                payload[name] = getattr(record, name)
         if record.exc_info:
             payload["traceback"] = self.formatException(record.exc_info)
         return json.dumps(payload, ensure_ascii=False, default=str)

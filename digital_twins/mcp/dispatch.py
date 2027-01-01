@@ -24,6 +24,9 @@ The role-gate and owner-scope logic is what T009/T010 test.
 from __future__ import annotations
 
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 import os
 import threading
 import uuid
@@ -359,8 +362,8 @@ def _resolve_neo4j_driver(config):
     user = get(config, "neo4j.user")
     password = get(config, "neo4j.password")
     if not (url and user and password):
-        logging.warning(
-            "kb_ingest: neo4j.url/user/password not fully configured "
+        logger.warning(
+            "ingest.qdrant_only_unconfigured: neo4j.url/user/password not fully configured "
             "— proceeding Qdrant-only (no graph writes)")
         return None
 
@@ -381,8 +384,8 @@ def _resolve_neo4j_driver(config):
     except Exception:
         if isolated:
             raise
-        logging.warning(
-            "kb_ingest: Neo4j driver construction failed — "
+        logger.warning(
+            "ingest.qdrant_only_driver_failed: Neo4j driver construction failed — "
             "proceeding Qdrant-only (no graph writes)", exc_info=True)
         return None
 
