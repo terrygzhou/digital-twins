@@ -143,9 +143,13 @@ def _build_handler_cls(db, service_account_email: str,
 
     class Handler(BaseHTTPRequestHandler):
         # PL-19: one structured http.request record per request.
-        def log_request(self, fmt: str, *args) -> None:  # noqa: A003
+        def log_request(self, *args) -> None:
+            # send_response calls log_request(code) (stdlib signature);
+            # accept the legacy fmt-style (fmt, requestline, code, size)
+            # call too, for direct test invocation.
+            raw = args[2] if len(args) >= 3 else (args[0] if args else None)
             try:
-                status = int(args[1])
+                status = int(getattr(raw, "value", raw))
             except (IndexError, TypeError, ValueError):
                 status = 0
             started = getattr(self, "_request_started_at", None)
