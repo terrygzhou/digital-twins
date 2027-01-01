@@ -446,8 +446,9 @@ KNOBS: dict[str, dict] = {
         "env": "KB_LOGGING__FILE",
         "group": GROUP_LOGGING,
         "doc": "Optional rotating log file path (e.g. logs/app.jsonl). "
-               "Empty (default) = stderr only; when set the file replaces "
-               "the stderr handler (no duplicate lines).",
+               "Empty (default) = stderr only; when set the file is written "
+               "in addition to stderr (persistent, e.g. /data/logs on a "
+               "volume that outlives container recreates).",
     },
     "logging.max_bytes": {
         "type": "int",

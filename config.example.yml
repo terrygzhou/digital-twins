@@ -125,7 +125,8 @@ web:
 
 # --- Logging (one definition, install-global; see docs/configuration.md) ---
 # Default INFO JSON to stderr (stdout stays free for MCP stdio + user output).
-# Set `file` to a rotating file instead (replaces stderr, no duplicate lines).
+# Set `file` to a rotating file in addition to stderr (e.g. /data/logs/app.jsonl
+# on a volume, so history outlives container recreates).
 logging:
   level: "INFO"                 # env: KB_LOGGING__LEVEL (DEBUG/INFO/WARNING/ERROR/CRITICAL)
   format: "json"                # env: KB_LOGGING__FORMAT (json | console)

@@ -85,8 +85,8 @@ def test_web_http_request_record_is_path_only(capsys):
     handler = _make_web_handler()
     import time
     handler._request_started_at = time.monotonic() - 0.042
-    handler.log_request('"%s" %s %s', "GET /api/audit/recent HTTP/1.1",
-                        "200", "123")
+    # Real stdlib call: send_response() invokes log_request(code).
+    handler.log_request(200)
     records = _json_lines(capsys)
     assert len(records) == 1
     assert records[0]["event"] == "http.request"
@@ -107,13 +107,37 @@ def test_mcp_http_request_record(capsys):
     handler.path = "/mcp"
     handler._request_started_at = time.monotonic()
     log_setup.configure_logging(_logging_cfg())
-    handler.log_request('"%s" %s %s', "POST /mcp HTTP/1.1", "401", "12")
+    # Real stdlib call: send_response() invokes log_request(code).
+    handler.log_request(401)
     records = _json_lines(capsys)
     assert len(records) == 1
     assert records[0]["event"] == "http.request"
     assert records[0]["method"] == "POST"
     assert records[0]["status"] == 401
     assert records[0]["duration_ms"] >= 0
+
+
+def test_mcp_http_request_carries_auth_tenant_context(capsys):
+    # dispatch() clears contextvars before _send, so log_request falls
+    # back to the tenant/caller resolved at the auth gate.
+    import time
+    from digital_twins.mcp.http import _build_handler_cls
+
+    handler_cls = _build_handler_cls(None, "system")
+    handler = handler_cls.__new__(handler_cls)
+    handler.command = "POST"
+    handler.path = "/mcp"
+    handler._request_started_at = time.monotonic()
+    handler._request_tenant_id = 2
+    handler._request_tenant_slug = "personal-kb"
+    handler._request_caller = "caller@example.org"
+    log_setup.configure_logging(_logging_cfg())
+    handler.log_request(200)
+    records = _json_lines(capsys)
+    assert len(records) == 1
+    assert records[0]["tenant_id"] == 2
+    assert records[0]["tenant_slug"] == "personal-kb"
+    assert records[0]["caller"] == "caller@example.org"
 
 
 def test_every_log_site_uses_dotted_event_and_module_logger():

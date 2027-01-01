@@ -134,20 +134,37 @@ def test_console_format_is_human_readable(capsys):
         json.loads(err.strip().splitlines()[-1])
 
 
-def test_file_handler_replaces_stderr_and_rotates(tmp_path, capsys):
+def test_file_sink_writes_both_stderr_and_file_and_rotates(tmp_path, capsys):
     log_path = tmp_path / "logs" / "app.jsonl"
-    log_setup.configure_logging(_cfg(
+    handlers = log_setup.configure_logging(_cfg(
         file=str(log_path), max_bytes=200, backup_count=1))
+    assert len(handlers) == 2, handlers  # stderr + rotating file
     logger = logging.getLogger("digital_twins.test")
     for i in range(12):
         logger.info("ingest.file_line: payload %d %s", i, "x" * 60)
-    assert capsys.readouterr().err == ""  # file replaces stderr, no dupes
+    err_lines = _stderr_json_lines(capsys)
+    assert len(err_lines) == 12, err_lines  # stderr still carries the stream
     assert log_path.parent.is_dir()
     files = sorted(log_path.parent.glob("app.jsonl*"))
     assert len(files) <= 2, files  # backup_count + 1
     assert any(".1" in name for name in (f.name for f in files)), files
     first_line = json.loads(files[0].read_text(encoding="utf-8").splitlines()[0])
     assert first_line["service"] == "digital-twins"
+
+
+def test_noisy_libraries_quiet_at_info_audible_at_debug(capsys):
+    # httpx/qdrant_client INFO-per-call lines must not crowd out platform
+    # events at INFO, but DEBUG should surface them again.
+    log_setup.configure_logging(_cfg(level="INFO"))
+    assert logging.getLogger("httpx").level == logging.WARNING
+    logging.getLogger("httpx").info("HTTP Request: GET http://x")
+    logging.getLogger("digital_twins.test").info("ingest.real_event: hi")
+    assert [r["event"] for r in _stderr_json_lines(capsys)] == [
+        "ingest.real_event"]
+    log_setup.configure_logging(_cfg(level="DEBUG"))
+    assert logging.getLogger("httpx").level == logging.DEBUG
+    logging.getLogger("httpx").info("HTTP Request: GET http://x")
+    assert len(_stderr_json_lines(capsys)) == 1
 
 
 def test_tenant_slug_for_resolves_from_tenants_table():

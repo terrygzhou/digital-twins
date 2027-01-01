@@ -275,7 +275,7 @@ only — never tokens, query strings, or chunk text.
 |---|---|---|---|---|
 | logging.level | str | INFO | KB_LOGGING__LEVEL | DEBUG/INFO/WARNING/ERROR/CRITICAL. Invalid values fail fast at startup. |
 | logging.format | str | json | KB_LOGGING__FORMAT | `json` (default, one JSON object per line) or `console` (debugging override). |
-| logging.file | str |  | KB_LOGGING__FILE | Rotating log file path; empty = stderr only. When set, the file replaces the stderr handler. |
+| logging.file | str |  | KB_LOGGING__FILE | Rotating log file path; empty = stderr only. When set, the file is written in addition to stderr (persistent across container recreates if on a volume, e.g. `/data/logs/digital-twins.jsonl`). |
 | logging.max_bytes | int | 10000000 | KB_LOGGING__MAX_BYTES | Rollover threshold when `logging.file` is set (10 MB). |
 | logging.backup_count | int | 3 | KB_LOGGING__BACKUP_COUNT | Rotated backups kept when `logging.file` is set. |
 
@@ -285,7 +285,7 @@ Watching logs:
 docker logs -f digital-twins                                    # Docker deployment
 KB_LOGGING__LEVEL=DEBUG digital-twins run --once                 # one DEBUG run
 KB_LOGGING__FORMAT=console KB_LOGGING__LEVEL=DEBUG digital-twins web  # readable terminal
-tail -f logs/app.jsonl                                           # when logging.file is set
+tail -f logs/app.jsonl                                           # when logging.file is set (docker logs still works too)
 ```
 
 ## Keycloak (EYWA-425)

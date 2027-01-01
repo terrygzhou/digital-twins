@@ -2646,12 +2646,16 @@ class _WebAppHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def log_request(self, format, *args):  # noqa: A002 (http.server signature)
+    def log_request(self, *args):
         # PL-19: one structured access record per request — method, path
         # only (no query string, so tokens never land in the log), status,
         # duration. Replaces the suppressed log_message noise.
+        # send_response calls log_request(code) (stdlib signature);
+        # accept the legacy fmt-style (fmt, requestline, code, size)
+        # call too, for direct test invocation.
+        raw = args[2] if len(args) >= 3 else (args[0] if args else None)
         try:
-            status = int(args[1])
+            status = int(getattr(raw, "value", raw))
         except (IndexError, TypeError, ValueError):
             status = 0
         started = getattr(self, "_request_started_at", None)
