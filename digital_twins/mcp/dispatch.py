@@ -2085,7 +2085,9 @@ def dispatch(ctx: MCPContext, tool_name: str, args: dict) -> dict:
     from ..log_setup import bind_log_context, clear_log_context
     bind_log_context(
         tenant_id=getattr(ctx, "caller_tenant_id", None),
-        caller=ctx.caller_email, db=getattr(ctx, "db", None))
+        caller=ctx.caller_email,
+        request_id=getattr(ctx, "request_id", None),
+        db=getattr(ctx, "db", None))
     try:
         return _dispatch_impl(ctx, tool_name, args)
     finally:
